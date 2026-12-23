@@ -3,17 +3,65 @@
 Containerized opencode + MCPs + podman + Postgres sidecar. Run the `admin`-user
 laptop's dev loop here; promote finished images to the ProDesk registry later.
 
-## Setup (one time)
+## Fresh-run instructions (first time on the laptop)
 
 ```bash
-cp devbox/.env.example devbox/.env   # set PG password + (optional) provider keys
+# 1. clone + enter
+git clone https://github.com/adm-recens/labpc.git
+cd labpc
+
+# 2. create env from template
+cp devbox/.env.example devbox/.env
+
+# 3. (recommended) reuse your host provider keys so opencode is pre-authenticated
+python3 - <<'EOF'
+import json, os
+a = json.load(open(os.path.expanduser('~/.local/share/opencode/auth.json')))
+for p in ('openrouter','moonshotai'):
+    if p in a:
+        k = a[p].get('key') or a[p].get('apiKey') or a[p].get('api_key')
+        if k: print(f"{p.upper()}_API_KEY={k}")
+EOF
+#    paste the printed lines into devbox/.env  (values never leave your terminal)
+
+# 4. edit devbox/.env — set PG_PASSWORD (or leave "devpass" for local dev)
+
+# 5. pre-flight
+sudo dnf install -y git curl
+sudo -v                       # confirm sudo works for `admin`
+getenforce                    # expect "Enforcing" (leave it)
+free -h && df -h /            # ~12 GB RAM, free disk
+
+# 6. build + start
 bash setup-laptop.sh
 ```
+
+## Verify (first run — catches the 3 known unknowns)
+
+```bash
+podman ps                                          # devbox-agent + devbox-postgres "Up"
+podman exec devbox-agent opencode --version         # unknown #1: binary on PATH?
+podman exec devbox-agent npx -y postgres-mcp --help # unknown #2: postgres-mcp CLI
+podman exec devbox-agent sh -c 'getent hosts postgres'       # DNS -> IP
+podman exec devbox-postgres psql -U admin -d app_dev -c 'select 1'
+podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'         # postgres:5432 form
+podman exec devbox-agent opencode run --print-logs "list skills" 2>&1 | grep -iE "superpowers|openrouter|error|unauth"
+```
+
+Two most likely fresh-run failures:
+1. **`opencode` not found** (`npm i -g opencode-ai` bin not on PATH) →
+   `podman exec devbox-agent bash -c 'curl -fsSL https://opencode.ai/install | bash'`
+2. **chrome-devtools stalls** (needs outbound https to download Chrome-for-Testing) →
+   `podman exec devbox-agent curl -I https://example.com`
 
 ## Enter the agent
 
 ```bash
 podman exec -it devbox-agent bash
+git config --global user.name "Your Name"
+git config --global user.email "you@you.com"
+# only if you skipped the .env keys above:
+# opencode auth login
 cd /workspace
 opencode
 ```
@@ -45,31 +93,6 @@ Chrome-for-Testing instance (`--headless`) inside the agent on demand.
 - **postgres** — `postgres-mcp`, uses `DATABASE_URL` env (inherited from agent)
 - **chrome-devtools** — `chrome-devtools-mcp@latest`, `--headless --no-usage-statistics`
 - git — **not a separate MCP**; opencode has native git tools
-
-## First-run smoke test
-
-```bash
-# 1. both containers up
-podman ps --format '{{.Names}}  {{.Status}}'
-#    expect: devbox-agent, devbox-postgres  (Up ...)
-
-# 2. postgres reachable from the agent
-podman exec devbox-agent sh -c 'getent hosts postgres'
-#    expect: an IP for "postgres" (confirms service-name DNS)
-
-# 3. postgres accepts connections
-podman exec devbox-postgres psql -U "$PG_USER" -d "$PG_DB" -c 'select 1'
-
-# 4. agent env has the right DATABASE_URL
-podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'
-#    expect: postgresql://...@postgres:5432/app_dev
-
-# 5. skills + superpowers loaded
-podman exec devbox-agent sh -c 'cd /workspace && opencode run --print-logs "list available skills" 2>&1 | grep -iE "superpowers|brainstorming|spec-driven"'
-
-# 6. chrome-devtools MCP launches its own browser (first run downloads Chrome-for-Testing)
-podman exec devbox-agent sh -c 'cd /workspace && opencode run --print-logs "use chrome-devtools to navigate to example.com and report the title" 2>&1 | tail -30'
-```
 
 ## Promotion (when the ProDesk is live)
 
