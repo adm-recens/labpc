@@ -150,6 +150,48 @@ scp app.sql.gz pve-config.tgz <laptop>
 | Wazuh | `10.20.0.10` | lab SIEM + dashboard |
 | Kali | `10.20.0.100` | lab attacker |
 
+## Phase 7 — Laptop devbox (separate machine, anytime)
+
+The laptop dev environment is independent of the ProDesk — you can set it up
+now or later. Detailed guide: `devbox/README.md`. Order:
+
+```bash
+git clone https://github.com/adm-recens/labpc.git && cd labpc
+cp devbox/.env.example devbox/.env   # set PG_PASSWORD; leave REGISTRY_* blank
+vi devbox/.env
+
+# pre-flight (from the checklist)
+sudo dnf install -y git curl
+sudo -v                              # sudo works for `admin`
+getenforce                           # expect "Enforcing" (leave it)
+free -h && df -h /                   # ~12GB RAM, free disk
+
+bash setup-laptop.sh
+```
+
+smoke test (steps 1–6 in `devbox/README.md`), then inside the agent:
+```bash
+podman exec -it devbox-agent bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+opencode auth login
+```
+
+### Laptop recovery — the 3 known first-run risks
+
+| # | Symptom | Fix |
+|---|---------|-----|
+| 1 | `opencode` not found after `npm i -g opencode-ai` | The npm bin may not be on PATH. Install opencode's own installer inside the agent: `curl -fsSL https://opencode.ai/install | bash`, or add `$(npm bin -g)` to PATH. Verify: `opencode --version`. |
+| 2 | `postgres-mcp` rejects `DATABASE_URL` | It may want an explicit flag. Check: `podman exec devbox-agent npx -y postgres-mcp --help`. If it needs `--connection`/`--db`, edit `devbox/opencode.json` postgres `command` accordingly (config-only change, no rebuild). |
+| 3 | chrome-devtools first-run stalls | It downloads Chrome-for-Testing — needs outbound https. Confirm DNS+egress inside agent: `podman exec devbox-agent curl -I https://example.com`. Retry; the cache persists. |
+
+Other laptop fixes:
+- `podman-compose` missing → `sudo dnf install podman-compose`.
+- subuid/subgid missing → `setup-laptop.sh` adds them; **log out/in**, then re-run.
+- Skills not discovered → `podman exec devbox-agent opencode plugin list`.
+
+---
+
 ## If something breaks
 
 - **Locked out of host**: physical console → `nano /etc/pve/firewall/cluster.fw` (disable) or fix `host.fw`.
