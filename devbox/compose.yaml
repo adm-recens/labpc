@@ -6,6 +6,12 @@
 # There is NO chromium service: chrome-devtools-mcp launches its own
 # Chrome-for-Testing instance (--headless) inside the agent.
 #
+# User model: the agent runs as the SAME uid/gid you invoke the setup with
+# (${DEVBOX_UID}:${DEVBOX_GID}, default $(id -u):$(id -g)). HOME is a fixed
+# /home/devbox, and the opencode data dir is a persistent named volume, so
+# auth state survives rebuilds for any user. Provider API keys come from env
+# (devbox/.env), wired via {env:...} in opencode.json.
+#
 # Path resolution: podman-compose does NOT expand `~` and resolves relative
 # host bind-mount paths against the compose file's directory. Use ${HOME} /
 # ${XDG_RUNTIME_DIR} / ${REPO_DIR} (exported by setup-laptop.sh).
@@ -14,7 +20,15 @@ services:
     image: devbox:latest
     container_name: devbox-agent
     hostname: agent
+    user: "${DEVBOX_UID}:${DEVBOX_GID}"
     working_dir: /workspace
+    environment:
+      HOME: /home/devbox
+      # Postgres sidecar is reachable by service name on the compose network.
+      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}
+      # Provider API keys (from devbox/.env, gitignored).
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
     volumes:
       # project repo bind-mount (rw) — host project root -> /workspace
       - ${REPO_DIR:-.}:/workspace:Z
@@ -26,10 +40,9 @@ services:
       - ${HOME}/.config/opencode/vendors/ecc/skills:/skills/ecc:ro
       - ${HOME}/.config/opencode/vendors/ponytail/skills:/skills/ponytail:ro
       - ${HOME}/.config/opencode/vendors/open-design/skills:/skills/open-design:ro
-    environment:
-      # Postgres sidecar is reachable by service name on the compose network.
-      # opencode.json MCP postgres server inherits this via {env:DATABASE_URL}.
-      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}
+      # persistent opencode state (auth.json, opencode.db, cache)
+      - opencodedata:/home/devbox/.local/share/opencode:Z
+      - opencodeconfig:/home/devbox/.config/opencode:Z
     stdin_open: true
     tty: true
     command: ["sleep", "infinity"]
@@ -55,3 +68,5 @@ services:
 
 volumes:
   pgdata:
+  opencodedata:
+  opencodeconfig:

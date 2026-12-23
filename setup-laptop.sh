@@ -24,6 +24,14 @@ PG_DB="${PG_DB:-app_dev}"
 export REPO_DIR="${REPO_DIR:-$SCRIPT_DIR}"
 # rootless runtime dir (fallback for odd setups)
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+# Agent runs as the invoking user (option B1 + UID-a): repo files created
+# inside /workspace are owned by the same uid you use on the laptop.
+export DEVBOX_UID="${DEVBOX_UID:-$(id -u)}"
+export DEVBOX_GID="${DEVBOX_GID:-$(id -g)}"
+# Provider API keys arrive from devbox/.env (gitignored); empty is fine —
+# opencode will fall back to `opencode auth login` for missing providers.
+export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
+export MOONSHOT_API_KEY="${MOONSHOT_API_KEY:-}"
 
 # --- prerequisites -----------------------------------------------------------
 command -v podman >/dev/null 2>&1 || die "podman missing. Install: sudo dnf install podman"
@@ -78,7 +86,8 @@ log "building devbox image..."
 podman build -t devbox:latest -f "$SCRIPT_DIR/devbox/Containerfile" "$SCRIPT_DIR/devbox/"
 
 log "starting devbox (agent + postgres)..."
-export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR XDG_RUNTIME_DIR
+export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR XDG_RUNTIME_DIR \
+       DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY
 podman-compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
 
 ok "devbox up."

@@ -6,7 +6,7 @@ laptop's dev loop here; promote finished images to the ProDesk registry later.
 ## Setup (one time)
 
 ```bash
-cp devbox/.env.example devbox/.env   # set PG password; leave registry blank for now
+cp devbox/.env.example devbox/.env   # set PG password + (optional) provider keys
 bash setup-laptop.sh
 ```
 
@@ -18,13 +18,16 @@ cd /workspace
 opencode
 ```
 
-## First run inside the container
+## Authentication
 
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "you@example.com"
-opencode auth login   # OpenRouter / model auth
-```
+- If you paste `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` into `devbox/.env`,
+  opencode reads them via `{env:...}` — **no interactive login, and the keys
+  survive rebuilds** (they come from env, not the container filesystem).
+- Otherwise, run `opencode auth login` once inside the agent; the resulting
+  `auth.json` persists in the `opencodedata` named volume.
+- The agent runs as your uid (default `$(id -u)`, i.e. `admin` = 1000), with
+  a fixed `HOME=/home/devbox`. Session/cache state lives in two named volumes
+  (`opencodedata`, `opencodeconfig`), so nothing is lost on `down`/rebuild.
 
 ## Services
 

@@ -4,8 +4,20 @@
   "plugins": [
     "/opt/opencode/plugins/caveman.js",
     "/opt/opencode/plugins/graphify.js",
-    "/root/.config/opencode/node_modules/superpowers"
+    "/opt/opencode/node_modules/superpowers"
   ],
+  "providers": {
+    "openrouter": {
+      "options": {
+        "apiKey": "{env:OPENROUTER_API_KEY}"
+      }
+    },
+    "moonshotai": {
+      "options": {
+        "apiKey": "{env:MOONSHOT_API_KEY}"
+      }
+    }
+  },
   "skills": [
     "/skills/home/planning-and-task-breakdown",
     "/skills/home/spec-driven-development",

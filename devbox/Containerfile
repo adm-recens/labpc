@@ -1,9 +1,10 @@
-# devbox agent image — Fedora-based, rootless-friendly.
+# devbox agent image — UBI9-based, rootless-friendly, user-agnostic.
+# Everything (plugins, opencode config dir) lives under /opt/opencode or a
+# fixed HOME so the container can run as ANY uid/gid (set by compose via env).
 FROM quay.io/redhat/ubi9:latest
 
 # Node.js 24 (required by @modelcontextprotocol/server-filesystem and
-# chrome-devtools-mcp). Installed via NodeSource-style binary tarball to avoid
-# the old Node in distro repos abstraction.
+# chrome-devtools-mcp).
 ENV NODE_MAJOR=24
 RUN dnf -y install \
       git curl ca-certificates tar gzip \
@@ -16,10 +17,15 @@ RUN dnf -y install \
 # opencode CLI
 RUN npm install -g opencode-ai
 
-# superpowers plugin — install as a *plugin package* (git spec), same mechanism
-# the host uses. opencode's plugin manager resolves the git dependency and
-# auto-registers the superpowers skills via its config hook.
-RUN npm install --prefix /root/.config/opencode \
+# A stable non-root home, shared by whatever uid runs the container.
+# compose sets HOME and runs with a matching uid/gid.
+ENV OPPORTUNITY_HOME=/home/devbox
+RUN useradd -u 1000 -m -d /home/devbox devbox 2>/dev/null || \
+    useradd -m -d /home/devbox devbox || true
+
+# superpowers plugin — install under /opt/opencode so its path is user-independent.
+RUN mkdir -p /opt/opencode && \
+    npm install --prefix /opt/opencode \
       superpowers@git+https://github.com/obra/superpowers.git
 
 # Copy local plugins (caveman + graphify) — provided via build context.
@@ -29,6 +35,6 @@ COPY plugins/ /opt/opencode/plugins/
 
 WORKDIR /workspace
 
-ENV PATH="/root/.config/opencode/node_modules/.bin:${PATH}"
+ENV PATH="/opt/opencode/node_modules/.bin:${PATH}"
 
 CMD ["sleep", "infinity"]

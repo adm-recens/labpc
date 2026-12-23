@@ -157,7 +157,7 @@ now or later. Detailed guide: `devbox/README.md`. Order:
 
 ```bash
 git clone https://github.com/adm-recens/labpc.git && cd labpc
-cp devbox/.env.example devbox/.env   # set PG_PASSWORD; leave REGISTRY_* blank
+cp devbox/.env.example devbox/.env   # set PG_PASSWORD; optionally add provider keys
 vi devbox/.env
 
 # pre-flight (from the checklist)
@@ -169,12 +169,28 @@ free -h && df -h /                   # ~12GB RAM, free disk
 bash setup-laptop.sh
 ```
 
+If you want to reuse the provider keys already stored on the laptop's host
+openCode (so no re-entry in the container), extract them into `.env`:
+```bash
+python3 - <<'EOF'
+import json, os
+a = json.load(open(os.path.expanduser('~/.local/share/opencode/auth.json')))
+for prov in ('openrouter', 'moonshotai'):
+    if prov in a:
+        k = a[prov].get('key') or a[prov].get('apiKey') or a[prov].get('api_key')
+        if k:
+            print(f"{prov.upper()}_API_KEY={k}")
+EOF
+# paste the printed lines into devbox/.env (the values never leave your terminal)
+```
+
 smoke test (steps 1–6 in `devbox/README.md`), then inside the agent:
 ```bash
 podman exec -it devbox-agent bash
 git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
-opencode auth login
+# only if you skipped the .env keys:
+# opencode auth login
 ```
 
 ### Laptop recovery — the 3 known first-run risks
