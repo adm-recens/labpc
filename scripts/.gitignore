@@ -1,0 +1,8 @@
+# Secrets / local config — never commit
+config/host.env
+*.env.host
+
+# Scratch
+*.swp
+*~
+.DS_Store

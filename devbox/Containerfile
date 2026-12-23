@@ -1,0 +1,34 @@
+# devbox agent image — Fedora-based, rootless-friendly.
+FROM quay.io/redhat/ubi9:latest
+
+# Node.js 24 (required by @modelcontextprotocol/server-filesystem and
+# chrome-devtools-mcp). Installed via NodeSource-style binary tarball to avoid
+# the old Node in distro repos abstraction.
+ENV NODE_MAJOR=24
+RUN dnf -y install \
+      git curl ca-certificates tar gzip \
+      gcc make python3 \
+      && dnf -y clean all \
+      && curl -fsSL https://rpm.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
+      && dnf -y install nodejs \
+      && node --version && npm --version
+
+# opencode CLI
+RUN npm install -g opencode-ai
+
+# superpowers plugin — install as a *plugin package* (git spec), same mechanism
+# the host uses. opencode's plugin manager resolves the git dependency and
+# auto-registers the superpowers skills via its config hook.
+RUN npm install --prefix /root/.config/opencode \
+      superpowers@git+https://github.com/obra/superpowers.git
+
+# Copy local plugins (caveman + graphify) — provided via build context.
+# caveman needs BOTH caveman.js (renamed plugin.js) AND caveman-config.cjs as
+# siblings; graphify.js is a standalone single-file plugin.
+COPY plugins/ /opt/opencode/plugins/
+
+WORKDIR /workspace
+
+ENV PATH="/root/.config/opencode/node_modules/.bin:${PATH}"
+
+CMD ["sleep", "infinity"]

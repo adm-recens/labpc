@@ -1,0 +1,57 @@
+# devbox — agent + postgres sidecar over a shared podman network.
+# Rootless podman via podman-compose.
+#
+# Networking: podman-compose puts both containers on the same network, so the
+# agent reaches Postgres by SERVICE NAME (`postgres`), NOT 127.0.0.1.
+# There is NO chromium service: chrome-devtools-mcp launches its own
+# Chrome-for-Testing instance (--headless) inside the agent.
+#
+# Path resolution: podman-compose does NOT expand `~` and resolves relative
+# host bind-mount paths against the compose file's directory. Use ${HOME} /
+# ${XDG_RUNTIME_DIR} / ${REPO_DIR} (exported by setup-laptop.sh).
+services:
+  agent:
+    image: devbox:latest
+    container_name: devbox-agent
+    hostname: agent
+    working_dir: /workspace
+    volumes:
+      # project repo bind-mount (rw) — host project root -> /workspace
+      - ${REPO_DIR:-.}:/workspace:Z
+      # rootless podman socket so opencode can trigger builds
+      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:ro,Z
+      # skill roots (read-only) — advertise lean subset via opencode.json.
+      # superpowers is NOT mounted: its plugin auto-registers its own skills.
+      - ${HOME}/.config/opencode/skills:/skills/home:ro
+      - ${HOME}/.config/opencode/vendors/ecc/skills:/skills/ecc:ro
+      - ${HOME}/.config/opencode/vendors/ponytail/skills:/skills/ponytail:ro
+      - ${HOME}/.config/opencode/vendors/open-design/skills:/skills/open-design:ro
+    environment:
+      # Postgres sidecar is reachable by service name on the compose network.
+      # opencode.json MCP postgres server inherits this via {env:DATABASE_URL}.
+      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}
+    stdin_open: true
+    tty: true
+    command: ["sleep", "infinity"]
+    depends_on:
+      - postgres
+
+  postgres:
+    image: docker.io/library/postgres:16
+    container_name: devbox-postgres
+    hostname: postgres
+    volumes:
+      # persist dev DB across container restarts (destroyed only on `down -v`)
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=${PG_USER}
+      - POSTGRES_PASSWORD=${PG_PASSWORD}
+      - POSTGRES_DB=${PG_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER} -d ${PG_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
