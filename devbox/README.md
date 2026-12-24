@@ -30,7 +30,8 @@ EOF
 #     On the WINDOWS machine (git-bash/WSL), run:
 #       bash scripts/sync-skills.sh <laptop-user> <laptop-ip>
 #     then on the LAPTOP:
-#       cd ~/.config/opencode && tar -xzf /tmp/opencode-skills.*.tar.gz
+#       mkdir -p ~/.config/opencode && cd ~/.config/opencode
+#       tar -xzf /tmp/opencode-skills.*.tar.gz && rm /tmp/opencode-skills.*.tar.gz
 
 # 5. pre-flight
 sudo dnf install -y git curl
@@ -38,9 +39,14 @@ sudo -v                       # confirm sudo works for `admin`
 getenforce                    # expect "Enforcing" (leave it)
 free -h && df -h /            # ~12 GB RAM, free disk
 
-# 6. build + start
+# 6. build + start (also installs the opencode config into the container)
 bash setup-laptop.sh
 ```
+
+> **Where the config lives:** `devbox/opencode.json` (git-tracked). `setup-laptop.sh`
+> copies it into the container at `/home/devbox/.config/opencode/opencode.json`
+> (persisted in the `opencodeconfig` volume). It is deliberately NOT at repo root,
+> so your host opencode never reads it.
 
 ## Verify (first run — catches the 3 known unknowns)
 
@@ -51,7 +57,12 @@ podman exec devbox-agent npx -y postgres-mcp --help # unknown #2: postgres-mcp C
 podman exec devbox-agent sh -c 'getent hosts postgres'       # DNS -> IP
 podman exec devbox-postgres psql -U admin -d app_dev -c 'select 1'
 podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'         # postgres:5432 form
-podman exec devbox-agent opencode run --print-logs "list skills" 2>&1 | grep -iE "superpowers|openrouter|error|unauth"
+
+# config actually landed in the container (the fix that makes plugins/skills load)
+podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json
+
+# skills + plugins + provider now discoverable
+podman exec devbox-agent sh -c 'cd /workspace && opencode run --print-logs "list skills" 2>&1 | grep -iE "superpowers|brainstorming|spec-driven|openrouter|error|unauth"'
 ```
 
 Two most likely fresh-run failures:
@@ -59,6 +70,15 @@ Two most likely fresh-run failures:
    `podman exec devbox-agent bash -c 'curl -fsSL https://opencode.ai/install | bash'`
 2. **chrome-devtools stalls** (needs outbound https to download Chrome-for-Testing) →
    `podman exec devbox-agent curl -I https://example.com`
+
+## Rebuild (after changing config/toolchain, or starting over)
+
+```bash
+git pull                                        # get latest labpc
+podman-compose -f devbox/compose.yaml down      # stop + remove containers (keeps volumes)
+# or wipe everything including data: podman-compose down -v
+bash setup-laptop.sh                            # rebuild image + start + re-copy config
+```
 
 ## Enter the agent
 
