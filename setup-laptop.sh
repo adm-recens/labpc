@@ -90,6 +90,14 @@ export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR XDG_RUNTIME_DIR \
        DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY
 podman-compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
 
+# --- install opencode config into the container (NOT repo-root .opencode/, so
+# the Windows host opencode never sees it). The agent reads it from its own
+# $HOME/.config/opencode (persisted in the `opencodeconfig` volume).
+log "installing opencode config into the agent..."
+podman exec devbox-agent mkdir -p /home/devbox/.config/opencode
+podman cp "$SCRIPT_DIR/devbox/opencode.json" devbox-agent:/home/devbox/.config/opencode/opencode.json
+ok "config installed at /home/devbox/.config/opencode/opencode.json"
+
 ok "devbox up."
 ok "  enter agent:   podman exec -it devbox-agent bash"
 ok "  verify pg:     podman exec devbox-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"

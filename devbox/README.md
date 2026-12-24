@@ -74,9 +74,10 @@ opencode
 
 ## Authentication
 
-- Config lives at repo-root **`.opencode/opencode.json`** (NOT `devbox/`) so that
-  opencode finds it no matter where you launch from inside `/workspace`. This is
-  why plugins/skills/provider/model load correctly.
+- Config lives at **`devbox/opencode.json`** — NOT repo-root — and
+  `setup-laptop.sh` copies it into the agent's `/home/devbox/.config/opencode/`
+  (the persistent `opencodeconfig` volume). This keeps the config out of the
+  host opencode's discovery path, so only the in-container opencode reads it.
 - If you paste `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` into `devbox/.env`,
   opencode reads them via `{env:...}` — **no interactive login, and the keys
   survive rebuilds** (they come from env, not the container filesystem).
@@ -116,9 +117,8 @@ podman push "${REGISTRY_HOST}/$(basename "$PWD"):latest"
 ## Skills
 
 All host skills are mounted read-only under `/skills/*`. Only the engineering
-subset is advertised (see `.opencode/opencode.json` `skills` array). Load any
-other mounted skill by id with `@skill-id`. Superpowers self-registers via its
-plugin.
+subset is advertised (see `devbox/opencode.json` `skills` array). Load any other
+mounted skill by id with `@skill-id`. Superpowers self-registers via its plugin.
 
 Skill placement is done by `scripts/sync-skills.sh` (source host → laptop);
 without that sync, `<$HOME/.config/opencode/skills>` and `vendors/*` on the
