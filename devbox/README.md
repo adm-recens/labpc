@@ -26,6 +26,12 @@ EOF
 
 # 4. edit devbox/.env — set PG_PASSWORD (or leave "devpass" for local dev)
 
+# 4b. sync the skill set from your Windows workstation (the laptop starts empty).
+#     On the WINDOWS machine (git-bash/WSL), run:
+#       bash scripts/sync-skills.sh <laptop-user> <laptop-ip>
+#     then on the LAPTOP:
+#       cd ~/.config/opencode && tar -xzf /tmp/opencode-skills.*.tar.gz
+
 # 5. pre-flight
 sudo dnf install -y git curl
 sudo -v                       # confirm sudo works for `admin`
@@ -68,6 +74,9 @@ opencode
 
 ## Authentication
 
+- Config lives at repo-root **`.opencode/opencode.json`** (NOT `devbox/`) so that
+  opencode finds it no matter where you launch from inside `/workspace`. This is
+  why plugins/skills/provider/model load correctly.
 - If you paste `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` into `devbox/.env`,
   opencode reads them via `{env:...}` — **no interactive login, and the keys
   survive rebuilds** (they come from env, not the container filesystem).
@@ -107,8 +116,13 @@ podman push "${REGISTRY_HOST}/$(basename "$PWD"):latest"
 ## Skills
 
 All host skills are mounted read-only under `/skills/*`. Only the engineering
-subset is advertised (see `devbox/opencode.json` `skills` array). Load any other
-mounted skill by id with `@skill-id`. Superpowers self-registers via its plugin.
+subset is advertised (see `.opencode/opencode.json` `skills` array). Load any
+other mounted skill by id with `@skill-id`. Superpowers self-registers via its
+plugin.
+
+Skill placement is done by `scripts/sync-skills.sh` (source host → laptop);
+without that sync, `<$HOME/.config/opencode/skills>` and `vendors/*` on the
+laptop are empty and nothing is imported.
 
 ## Notes & troubleshooting
 
