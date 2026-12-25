@@ -153,7 +153,8 @@ scp app.sql.gz pve-config.tgz <laptop>
 ## Phase 7 — Laptop devbox (separate machine, anytime)
 
 The laptop dev environment is independent of the ProDesk — you can set it up
-now or later. Detailed guide: `devbox/README.md`. Order:
+now or later. Detailed guide: `devbox/README.md`; build/deploy workflow:
+`docs/app-build-deploy-guide.md`. Order:
 
 ```bash
 git clone https://github.com/adm-recens/labpc.git && cd labpc
@@ -168,7 +169,9 @@ sudo -v                              # sudo works for `admin`
 getenforce                           # expect "Enforcing" (leave it)
 free -h && df -h /                   # ~12GB RAM, free disk
 
-bash setup-laptop.sh                 # builds image, starts containers, config + host wrapper
+bash setup-laptop.sh                 # builds image, starts agent+app-postgres+registry, config + wrapper
+curl -fsS http://127.0.0.1:5000/v2/ && echo registry-ok
+podman exec devbox-agent podman-remote version
 ```
 
 > Host usage: `cd ~/Projects/<project> && opencode` (wrapper installed at
@@ -243,26 +246,41 @@ Other laptop fixes:
 
 Testbox runs an app container on the laptop with loose controls so it can be
 exercised from the LAN before promoting to PROD. It reuses the devbox
-`app-postgres` container (dedicated `app_test` role/DB) and joins `labpc-net`.
-Docs: `testbox/README.md`. Requires Phase 7 devbox up first.
+`app-postgres` container (dedicated `app_test` role/DB), joins `labpc-net`, and
+pulls app images from loopback `devbox-registry` (`127.0.0.1:5000`).
+Docs: `testbox/README.md`; full workflow: `docs/app-build-deploy-guide.md`.
+Requires Phase 7 devbox up first (includes registry).
 
 ```bash
+# default smoke app
 cd ~/labpc
 cp testbox/.env.example testbox/.env   # adjust port/creds/APP_* if needed
-bash setup-testbox.sh                  # role/DB + build + up + firewalld + health
+bash setup-testbox.sh                  # role/DB + image + up + firewalld + health
+
+# real app (registry workflow)
+# inside devbox-agent:
+#   cd /projects/<app>
+#   podman-remote build -t "$LOCAL_REGISTRY/<app>:0.1.0" .
+#   podman-remote push "$LOCAL_REGISTRY/<app>:0.1.0"
+# on host testbox/.env: APP_IMAGE=localhost:5000/<app>:0.1.0 ; APP_BUILD_CONTEXT=
+# then: bash setup-testbox.sh
 ```
 
 **Gate ✅ (testbox):**
 - [ ] `curl http://127.0.0.1:8080/health` → `{"status":"ok","database":"up"}`.
 - [ ] From another LAN device: `curl http://<laptop-lan-ip>:8080/health` works.
 - [ ] From devbox-agent: `curl http://testbox-app:3000/health` works.
+- [ ] `curl http://127.0.0.1:5000/v2/` responds `{}`; `v2/_catalog` lists
+      pushed app repositories; registry is loopback-only (not LAN).
 - [ ] `podman exec app-postgres psql -U app_test -d app_test -c 'select 1'`
       succeeds; `app_dev` still works.
 - [ ] Re-running `bash setup-testbox.sh` is idempotent.
 
-> Only `testbox-app` is LAN-exposed (`0.0.0.0:8080`). Devbox serves no app; dev
-> runs are on-demand and local-only (`127.0.0.1:<dev-port>`, DB `app_dev`).
-> Testbox has no Caddy/TLS/auth and test credentials (`testpass`) never promote.
+> Only `testbox-app` is LAN-exposed (`0.0.0.0:8080`) plus laptop loopback
+> registry `127.0.0.1:5000`. Devbox serves no app; dev runs are on-demand and
+> local-only (`127.0.0.1:<dev-port>`, DB `app_dev`). Testbox has no
+> Caddy/TLS/auth; local registry is HTTP/loopback. Test credentials (`testpass`)
+> and the local registry never promote; PROD uses TLS + scoped token registry.
 
 ---
 

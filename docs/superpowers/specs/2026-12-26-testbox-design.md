@@ -187,10 +187,16 @@ commands for logs/up/down.
 
 ---
 
-## 7. Out of Scope / Deferred
+## 7. Out of Scope / Deferred / Follow-ups
 
+- **Local registry workflow (added after approval):** `devbox-registry`
+  (`registry:2`, loopback `127.0.0.1:5000`) in `devbox/compose.yaml` +
+  `podman-remote` in devbox-agent; agent builds/pushes
+  `localhost:5000/<app>:<tag>`, `setup-testbox.sh` pulls it. Guide:
+  `docs/app-build-deploy-guide.md`. Still out of scope: local registry TLS/auth,
+  CI runner, PROD registry TLS/token promotion.
 - Caddy/Cloudflare/TLS/auth on testbox.
-- Gitea/private registry/local promotion rehearsal.
+- Gitea/private PROD registry/local promotion automation.
 - Dev-app service or compose file (only documented local-only convention).
 - systemd user service, CI, production deployment.
 - Testbox image/DATABASE credentials are laptop-test-only and never promoted

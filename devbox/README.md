@@ -1,7 +1,10 @@
 # Devbox — Laptop Dev Environment
 
-Containerized opencode + MCPs + podman + Postgres sidecar. Run the `admin`-user
-laptop's dev loop here; promote finished images to the ProDesk registry later.
+Containerized opencode + MCPs + `podman-remote` + Postgres sidecar + local
+registry. Run the `admin`-user laptop's dev loop here; build/push app images to
+the local registry for testbox, promote finished images to the ProDesk registry
+later. End-to-end workflow:
+[`docs/app-build-deploy-guide.md`](../docs/app-build-deploy-guide.md).
 Everything the agent needs (opencode config, plugins, MCP packages, curated
 skills) is baked into the image or mounted from the labpc repo — no host
 `~/.config/opencode` copy/sync required.
@@ -77,8 +80,8 @@ Path mappings:
 
 - Other directories are rejected; move/edit project under `PROJECTS_DIR` or set
   `PROJECTS_DIR` in `devbox/.env` and re-run `bash setup-laptop.sh`.
-- Wrapper auto-starts `devbox-agent`/`app-postgres` if stopped. If the
-  container was never created, run `bash setup-laptop.sh`.
+- Wrapper auto-starts `devbox-registry`/`app-postgres`/`devbox-agent` if stopped.
+  If the container was never created, run `bash setup-laptop.sh`.
 - `~/.local/bin` must be on `PATH` (else call `~/.local/bin/opencode`).
 - Project files stay on the Fedora host at their original path; opencode runs in
   the container. Project dependencies/tooling live with the project (or in the
@@ -97,10 +100,15 @@ opencode
 ## Verify (first run)
 
 ```bash
-podman ps                                          # devbox-agent + app-postgres "Up"
+podman ps                                          # devbox-agent + app-postgres + devbox-registry "Up"
 podman exec devbox-agent opencode --version         # binary on PATH?
 podman exec devbox-agent sh -c 'test -n "$OPENROUTER_API_KEY" && echo key-set || echo key-empty'
 podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepseek-v4-pro"'
+
+# local registry + agent podman-remote socket
+curl -fsS http://127.0.0.1:5000/v2/ && echo registry-ok
+podman exec devbox-agent podman-remote version
+podman exec devbox-agent sh -c 'echo "$LOCAL_REGISTRY"'
 
 # postgres-mcp smoke test — expect "Connection to database 'main' established
 # successfully". timeout exit 124 is expected (stdio server waits for input).
@@ -144,7 +152,7 @@ Most likely fresh-run failures:
 
 ```bash
 git pull
-podman rm -f devbox-agent app-postgres      # or podman-compose down with env exported
+podman rm -f devbox-agent devbox-registry app-postgres  # or podman-compose down with env exported
 bash setup-laptop.sh                           # rebuild image + start + re-copy config
 ```
 
@@ -165,7 +173,8 @@ ownership differs.
   the `opencodedata` named volume.
 - The agent runs as your uid/gid via `userns_mode: "keep-id"` (host and
   container UID/GID map 1:1), with fixed `HOME=/home/devbox`. Persistent named
-  volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
+  volumes: `pgdata`, `registrydata`, `opencodedata`, `opencodeconfig`,
+  `opencodecache`.
 
 ## Sessions & data
 
@@ -183,8 +192,10 @@ ownership differs.
   `/projects/app2`), so old sessions remain in the DB under the old path; keep
   stable project names/paths to retain session association.
 - Other persistent data: `opencodeconfig` = opencode config; `opencodecache` =
-  Chrome/Puppeteer cache/profile; `pgdata` = shared dev Postgres (`app_dev`).
-  The repo bind mount `/workspace` (`~/labpc`) persists on the host separately.
+  Chrome/Puppeteer cache/profile; `pgdata` = shared Postgres container
+  `app-postgres` (`app_dev` dev + `app_test` test DBs); `registrydata` = local
+  registry images. The repo bind mount `/workspace` (`~/labpc`) persists on the
+  host separately.
 
 ## Runtime tool installs
 
@@ -208,13 +219,36 @@ dir; `.gitignore` `node_modules`/`.venv`.
 
 | Service | Role | Reach from agent |
 |---------|------|------------------|
-| `devbox-agent` | opencode + MCPs | — |
-| `app-postgres` | dev DB (postgres:16) | `app-postgres:5432` (service name) |
+| `devbox-agent` | opencode + MCPs + podman-remote | — |
+| `app-postgres` | dev/test DB (postgres:16) | `app-postgres:5432` (service name) |
+| `devbox-registry` | local registry:2 (loopback only) | host `127.0.0.1:${REGISTRY_PORT:-5000}`; push/pull via `podman-remote` uses host podman |
 
-`app-postgres` and `devbox-agent` join the explicit shared podman network
-`labpc-net` (testbox joins the same network as an external network). The
-container was previously named `devbox-postgres`; `setup-laptop.sh` removes
-that legacy container once and preserves the `pgdata` volume.
+`app-postgres`, `devbox-registry`, and `devbox-agent` join the explicit shared
+podman network `labpc-net` (testbox joins the same network as an external
+network). The Postgres container was previously named `devbox-postgres`;
+`setup-laptop.sh` removes that legacy container once and preserves the `pgdata`
+volume.
+
+## Build & push app images (local registry)
+
+`devbox-agent` has `podman-remote` and talks to the host rootless podman socket
+(`CONTAINER_HOST=unix:///run/podman/podman.sock`); build context is streamed to
+the host podman service, and images are stored in host rootless storage.
+
+```bash
+# inside devbox-agent
+cd /projects/<app>
+podman-remote build -t "$LOCAL_REGISTRY/<app>:test" .
+podman-remote push "$LOCAL_REGISTRY/<app>:test"
+
+# on Fedora host
+curl -s http://127.0.0.1:5000/v2/_catalog
+```
+
+Then set `APP_IMAGE=localhost:5000/<app>:<tag>` in `testbox/.env` and run
+`bash setup-testbox.sh` on the host to pull + deploy. Full mental map, version
+iteration, rollback, migrations, and CI/CD mapping:
+[`docs/app-build-deploy-guide.md`](../docs/app-build-deploy-guide.md).
 
 There is **no chromium container**: the chrome-devtools MCP launches its own
 Chrome-for-Testing instance (`--headless`) inside the agent on demand.
@@ -297,3 +331,7 @@ re-run `bash setup-laptop.sh`.
 | chrome-devtools fails/slow first time | browser download blocked/slow | `podman logs devbox-agent`; confirm outbound https; cache in `opencodecache` |
 | mount permission denied | no subuid/subgid | `podman info`; re-run setup (adds ranges) |
 | `podman.sock` not found | XDG_RUNTIME_DIR wrong | confirm socket at `$XDG_RUNTIME_DIR/podman/podman.sock` |
+| `podman-remote: command not found` | image not rebuilt with podman-remote | rerun `bash setup-laptop.sh` |
+| `podman-remote` cannot connect / permission denied | socket mounted `:ro` or missing `CONTAINER_HOST` | confirm compose mount `/run/podman/podman.sock:Z` + `CONTAINER_HOST=unix:///run/podman/podman.sock`; rerun setup |
+| push to `localhost:5000` connection refused | `devbox-registry` down | `podman ps`; `bash setup-laptop.sh`; `curl http://127.0.0.1:5000/v2/` |
+| `registrydata` lost? | volume removed | named volume persists unless explicitly removed (`podman volume ls`) |

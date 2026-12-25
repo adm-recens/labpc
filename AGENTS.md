@@ -35,11 +35,12 @@ Three sub-projects:
 AGENTS.md                        ← this file
 docs/
   runbook.md                     ← ordered ops; Phase 7 = laptop devbox, Phase 7b = testbox
+  app-build-deploy-guide.md      ← dev → local registry → testbox → future prod mental map
   superpowers/specs/             ← design docs (homelab + laptop-devenv + testbox)
   superpowers/plans/             ← implementation plans (devbox 2026-12-20, testbox 2026-12-26)
 devbox/                          ← the containerized opencode dev env (LAPTOP)
-  Containerfile                  ← UBI9 image: Node24 + opencode + plugins + baked MCPs/skills
-  compose.yaml                   ← agent + app-postgres:16 (shared labpc-net, keep-id, /projects)
+  Containerfile                  ← UBI9 image: Node24 + podman-remote + opencode + plugins + baked MCPs/skills
+  compose.yaml                   ← agent + app-postgres:16 + registry:2 on shared labpc-net
   opencode.json                  ← THE opencode config (plugins/skills/mcp)
   opencode-host.sh               ← host wrapper installed as ~/.local/bin/opencode
   .env.example                   ← template; copy → .env (gitignored)
@@ -74,13 +75,21 @@ setup-testbox.sh                 ← one-shot testbox bootstrap (shared app-post
 ## Devbox (containerized opencode) — current state
 
 Architecture (all decisions locked):
-- **Rootless podman** + `podman-compose` (2 containers: `devbox-agent`,
-  `app-postgres`). No chromium container — chrome-devtools MCP self-launches
-  Chrome-for-Testing. `app-postgres` was renamed from `devbox-postgres`;
-  `setup-laptop.sh` removes the legacy container once (pgdata preserved).
+- **Rootless podman** + `podman-compose` (3 containers: `devbox-agent`,
+  `app-postgres`, `devbox-registry`). No chromium container —
+  chrome-devtools MCP self-launches Chrome-for-Testing. `app-postgres` was
+  renamed from `devbox-postgres`; `setup-laptop.sh` removes the legacy container
+  once (pgdata preserved).
 - **Networking = shared podman network `labpc-net` + service-name**, not
   127.0.0.1. Agent reaches Postgres at `app-postgres:5432` via `DATABASE_URL`;
-  testbox joins `labpc-net` as an external network.
+  testbox joins `labpc-net` as an external network. Local registry
+  `devbox-registry` (`registry:2`) publishes only `127.0.0.1:${REGISTRY_PORT:-5000}`.
+- **App image workflow:** agent has `podman-remote` + writable host rootless
+  podman socket (`CONTAINER_HOST=unix:///run/podman/podman.sock`), builds/pushes
+  `localhost:5000/<app>:<tag>` to the local registry; host `setup-testbox.sh`
+  pulls that ref and recreates `testbox-app`. Guide:
+  `docs/app-build-deploy-guide.md`. CI runner/pipeline deferred (contract maps to
+  future Gitea Actions; local registry is HTTP/loopback, prod uses TLS+token).
 - **Agent runs as invoking uid/gid via `userns_mode: "keep-id"`**
   (`DEVBOX_UID`/`DEVBOX_GID`, default `$(id -u)`), `HOME=/home/devbox`.
   Persistent volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
@@ -113,8 +122,8 @@ Architecture (all decisions locked):
   path required; volume deletion wipes sessions/auth/DB/cache. `opencodeconfig`
   = config, `opencodecache` = Chrome/Puppeteer cache, `pgdata` = shared
   Postgres container `app-postgres` (`app_dev` dev DB; projects may create
-  their own DBs; testbox uses `app_test`). Project files stay on host dirs
-  (`/workspace`, `/projects`).
+  their own DBs; testbox uses `app_test`), `registrydata` = local registry
+  image storage. Project files stay on host dirs (`/workspace`, `/projects`).
 - **Runtime installs:** agent is uid 1000 `keep-id`, no sudo. `npm install` and
   git clones in project dirs persist on host (`/projects/<project>/node_modules`
   etc.); `npx`/`~/.npm`/`~/.local/bin`/global npm/dnf/system installs are
@@ -137,6 +146,9 @@ Architecture (all decisions locked):
    `cd ~/Projects/<project> && opencode`.
 6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` then
    `bash setup-testbox.sh`; LAN URL `http://<laptop-lan-ip>:8080/health`.
+   Local registry verify: `curl http://127.0.0.1:5000/v2/`; agent build/push
+   `podman-remote build/push "$LOCAL_REGISTRY/<app>:<tag>"`; host deploy pulls
+   `APP_IMAGE=localhost:5000/<app>:<tag>` (see `docs/app-build-deploy-guide.md`).
 Fresh clone + clean-volume rebuild was validated end to end with keep-id, baked
 skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once).
 
@@ -175,6 +187,11 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
   `labpc-net`, published `0.0.0.0:${TESTBOX_HOST_PORT:-8080}` → container
   `${APP_PORT:-3000}`, env `DATABASE_URL` →
   `postgresql://app_test:***@app-postgres:5432/app_test`.
+- **Image source:** default builds smoke app; `APP_IMAGE=localhost:5000/<app>:<tag>`
+  with empty `APP_BUILD_CONTEXT` pulls from `devbox-registry`
+  (`--tls-verify=false`, loopback only); host-side `APP_BUILD_CONTEXT` and
+  local prebuilt refs remain supported. Immutable tags for test/rollback; same
+  tag is future promotion artifact (prod registry uses TLS/token).
 - **Shared DB:** reuses `app-postgres`; dedicated role `app_test` + DB
   `app_test` created idempotently by `setup-testbox.sh`; dev `app_dev` untouched.
 - **Smoke app:** `testbox/app/` Node 24 Alpine; `GET /` info, `GET /health`
@@ -192,12 +209,14 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
 - **Dev convention (documented only):** devbox hosts no app service; dev apps
   run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
   LAN-exposed.
-- **Out of scope:** Caddy/TLS/Cloudflare, Gitea/registry, auth, systemd, CI,
-  dev-app compose service. Test creds (`testpass`) and smoke app never promote.
+- **Out of scope (now):** Caddy/TLS/Cloudflare, Gitea/registry auth, CI runner,
+  deploy helper script, systemd, dev-app compose service. Test creds
+  (`testpass`), smoke app, and local HTTP loopback registry never promote.
 
 ## Toolchain status
 
-- Image currently has: Node 24 (+npm), Python 3, git, curl, gcc, make.
+- Image currently has: Node 24 (+npm), Python 3, git, curl, gcc, make,
+  `podman-remote` (client to host rootless podman socket).
 - **Missing (deferred by user, "work on toolchain later"):** pip/venv, Bun, Rust,
   Go, Java, etc.
 - **Rule agreed:** bake global/system tools into the Containerfile (survive

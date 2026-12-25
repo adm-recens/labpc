@@ -49,8 +49,8 @@ at `devbox/opencode.json` and is copied into the agent's config volume.
 
 ```
 devbox/
-├── Containerfile                UBI9 + Node 24 + opencode + baked MCPs/plugins/skills
-├── compose.yaml                 devbox-agent + app-postgres on shared labpc-net
+├── Containerfile                UBI9 + Node 24 + podman-remote + opencode + baked MCPs/plugins/skills
+├── compose.yaml                 devbox-agent + app-postgres + devbox-registry on shared labpc-net
 ├── opencode.json                model + plugins + skills + stdio MCPs
 ├── opencode-host.sh             host wrapper -> ~/.local/bin/opencode
 ├── .env.example                 PG creds + PROJECTS_DIR + provider keys + registry
@@ -102,7 +102,8 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] Base `registry.access.redhat.com/ubi9/ubi:latest` (quay anonymous pull of
   RedHat UBI is gated).
 - [x] Install git, curl-minimal, ca-certificates, tar, gzip, gcc, make,
-  python3; add NodeSource Node 24, install `nodejs`.
+  python3, `podman-remote` (agent build/push via host podman socket); add
+  NodeSource Node 24, install `nodejs`.
 - [x] `npm install -g opencode-ai`.
 - [x] Pre-create fixed `HOME=/home/devbox` dirs (`.config/opencode`,
   `.local/share/opencode`, `.local/state`, `.cache`) owned by uid/gid 1000 so
@@ -136,8 +137,13 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] Env `DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@app-postgres:5432/${PG_DB}`;
   provider keys passed through from `devbox/.env`.
 - [x] Volumes: repo → `/workspace:Z`; `${PROJECTS_DIR}` → `/projects:Z`;
-  rootless podman socket → `/run/podman/podman.sock:ro,Z`; named volumes for
+  rootless podman socket rw → `/run/podman/podman.sock:Z`; named volumes for
   opencode data/config/cache.
+- [x] Agent env `CONTAINER_HOST=unix:///run/podman/podman.sock`,
+  `LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}`.
+- [x] Service `registry`: `docker.io/library/registry:2`, container
+  `devbox-registry`, hostname `registry`, network `labpc-net`, loopback port
+  `127.0.0.1:${REGISTRY_PORT:-5000}:5000`, volume `registrydata`.
 - [x] Service `app-postgres`: `docker.io/library/postgres:16`,
   `container_name: app-postgres`, `hostname: app-postgres`, volume
   `pgdata:/var/lib/postgresql/data`, env from `PG_*`, `pg_isready` healthcheck.
@@ -195,6 +201,9 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] `podman exec devbox-agent opencode --version`.
 - [x] `podman exec devbox-agent sh -c 'getent hosts app-postgres'`.
 - [x] `podman exec app-postgres psql -U admin -d app_dev -c 'select 1'`.
+- [x] `curl -fsS http://127.0.0.1:5000/v2/` and
+  `podman exec devbox-agent podman-remote version` succeed; agent builds/pushes
+  `$LOCAL_REGISTRY/<app>:<tag>` (guide: `docs/app-build-deploy-guide.md`).
 - [x] postgres-mcp smoke: `DB_MAIN_URL="$DATABASE_URL" timeout 5 node /opt/opencode/node_modules/postgres-mcp/dist/index.js`
   (expect connection established; timeout 124 expected).
 - [x] Config copied: `podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json`.
