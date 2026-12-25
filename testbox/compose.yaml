@@ -1,0 +1,22 @@
+# testbox — laptop application hosting platform mimic.
+# Joins the shared labpc-net network from devbox/compose.yaml and reuses the
+# app-postgres container. LAN-exposed by default (loose test controls).
+services:
+  testbox-app:
+    image: ${APP_IMAGE:-testbox-smoke:latest}
+    container_name: testbox-app
+    hostname: testbox-app
+    environment:
+      - PORT=${APP_PORT:-3000}
+      - DATABASE_URL=postgresql://${TEST_DB_USER:-app_test}:${TEST_DB_PASSWORD:-testpass}@app-postgres:5432/${TEST_DB_NAME:-app_test}
+    env_file:
+      - ${APP_ENV_FILE:-./app.env}
+    ports:
+      - "0.0.0.0:${TESTBOX_HOST_PORT:-8080}:${APP_PORT:-3000}"
+    networks:
+      - labpc-net
+
+networks:
+  labpc-net:
+    external: true
+    name: labpc-net
