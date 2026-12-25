@@ -195,6 +195,12 @@ EOF
 # paste the printed lines into devbox/.env (the values never leave your terminal)
 ```
 
+> **Fresh laptop:** `~/.local/share/opencode/auth.json` usually does not exist
+> (host opencode never ran there). Run the extraction snippet on the machine
+> where opencode is authenticated (e.g. Windows workstation), or paste
+> `OPENROUTER_API_KEY` from the provider dashboard into `devbox/.env`. The
+> laptop does not need `auth.json` when `.env` has the key.
+
 smoke tests in `devbox/README.md`, then inside the agent:
 ```bash
 podman exec -it devbox-agent bash
@@ -205,6 +211,12 @@ git config user.email "you@example.com"
 # opencode auth login
 ```
 
+> **Sessions & data (see `devbox/README.md`):** sessions live in the
+> `opencodedata` volume (`opencode.db`), keyed by container project path
+> `/projects/<project>`. New projects under `PROJECTS_DIR` get their own history
+> automatically; project files stay on the host. Keep the named volumes across
+> rebuilds; deleting them wipes sessions/auth/DB/cache.
+
 ### Laptop recovery — known first-run risks
 
 | # | Symptom | Fix |
@@ -214,6 +226,8 @@ git config user.email "you@example.com"
 | 3 | chrome-devtools first run slow/stalls | First browser use downloads Chrome-for-Testing once — needs outbound https, then cached in `opencodecache` volume. Confirm egress: `podman exec devbox-agent curl -I https://example.com`. MCP packages themselves are baked (no npx download). |
 | 4 | `cwd not mounted in devbox` | Host wrapper only mounts `PROJECTS_DIR` (default `~/Projects`) and the labpc repo. Move project or set `PROJECTS_DIR` in `devbox/.env`, then re-run `setup-laptop.sh`. |
 | 5 | write denied / files owned root in `/workspace` or `/projects` | `userns_mode: "keep-id"` missing, or old non-keep-id volumes; remove old devbox volumes and re-run setup (fresh clone is clean). |
+| 6 | `PermissionDenied .../opencode/log/opencode.log` (or `opencode models` blank/errors) | stale pre-keep-id `opencodedata`/config/cache volumes; remove old devbox containers + volumes and re-run `setup-laptop.sh` (wipes sessions/DB/cache; fresh clone clean). |
+| 7 | fresh laptop missing `auth.json` / `key-empty` | run key extraction on authenticated machine (Windows) or paste `OPENROUTER_API_KEY` into `devbox/.env`; model/providers need the env key, no `auth.json` required. |
 
 Other laptop fixes:
 - `podman-compose` missing → `sudo dnf install podman-compose`.

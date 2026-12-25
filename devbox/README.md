@@ -46,6 +46,13 @@ bash setup-laptop.sh
 > `opencodeconfig` volume). It is deliberately NOT at repo root, so the host's
 > opencode never reads it.
 
+> **Fresh-laptop auth note:** a new laptop usually has no
+> `~/.local/share/opencode/auth.json` (host opencode never ran there). Run the
+> key-extraction snippet on the machine where opencode is authenticated (e.g.
+> the Windows workstation), or paste `OPENROUTER_API_KEY` from the provider
+> dashboard directly into `devbox/.env`. The laptop does not need `auth.json`
+> when `devbox/.env` has the key.
+
 ## Run opencode on host projects
 
 `setup-laptop.sh` installs `~/.local/bin/opencode` (symlink to
@@ -160,6 +167,43 @@ ownership differs.
   container UID/GID map 1:1), with fixed `HOME=/home/devbox`. Persistent named
   volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
 
+## Sessions & data
+
+- OpenCode sessions/messages/logs live in the `opencodedata` volume
+  (`/home/devbox/.local/share/opencode` → `opencode.db`), keyed by the container
+  project path (`/projects/<project>`).
+- Creating a new host project (e.g. `~/Projects/app2`) is automatically visible
+  as `/projects/app2`; no setup rerun needed. It gets its own session history
+  while `app1` sessions remain separate. Project files stay on the Fedora host.
+- Sessions survive container stop/start/recreate and image rebuilds
+  (`bash setup-laptop.sh`) as long as named volumes are kept. Deleting volumes
+  (`podman volume rm`, `down -v`, `podman system reset`) wipes sessions, auth
+  state, DB, and cache.
+- Renaming/moving a project changes its container path (`/projects/app1` →
+  `/projects/app2`), so old sessions remain in the DB under the old path; keep
+  stable project names/paths to retain session association.
+- Other persistent data: `opencodeconfig` = opencode config; `opencodecache` =
+  Chrome/Puppeteer cache/profile; `pgdata` = shared dev Postgres (`app_dev`).
+  The repo bind mount `/workspace` (`~/labpc`) persists on the host separately.
+
+## Runtime tool installs
+
+The agent runs as uid 1000 (`keep-id`), no sudo/root.
+
+| Action | Allowed? | Where | Persists? |
+|---|---|---|---|
+| `npm install` / project deps | Yes | Project dir (`/projects/app1/node_modules`, `/workspace/node_modules`) | Yes — host project dir |
+| Git clones / files in project | Yes | Project dirs via bind mounts | Yes |
+| `npx` / one-off tools | Yes | `/home/devbox/.npm` (container rootfs) | No — lost on recreate/rebuild |
+| Write under `/home/devbox` outside mounted volumes | Yes | Container rootfs | No |
+| `pip install` | No by default | pip/venv not baked yet | — |
+| `npm i -g`, `dnf`/system packages, other language toolchains (Bun/Rust/Go/Java) | No | root-owned image; uid 1000 cannot install | — |
+| Shared Postgres DB/schema changes | Yes | `pgdata` volume (`app_dev`; projects may create `app2_dev` etc.) | Yes |
+
+Durable reusable tools must be added to `devbox/Containerfile` (and image
+rebuilt with `bash setup-laptop.sh`). Project-local deps belong in the project
+dir; `.gitignore` `node_modules`/`.venv`.
+
 ## Services
 
 | Service | Role | Reach from agent |
@@ -239,6 +283,7 @@ re-run `bash setup-laptop.sh`.
 | `opencode` not found on Fedora host | `~/.local/bin` not on PATH or setup not run | check `ls -l ~/.local/bin/opencode`; add `~/.local/bin` to PATH; re-run `bash setup-laptop.sh` |
 | `cwd not mounted in devbox` | project outside `PROJECTS_DIR` and repo | move project under `PROJECTS_DIR`, or set `PROJECTS_DIR` in `devbox/.env` and rerun setup |
 | write denied / files owned root in `/projects` or `/workspace` | userns mapping not `keep-id`, or old pre-keep-id volumes | confirm `userns_mode: "keep-id"` in `devbox/compose.yaml`; remove old devbox volumes and rerun setup |
+| `PermissionDenied ... /home/devbox/.local/share/opencode/log/opencode.log` (or `opencode models` blank/errors) | stale pre-keep-id `opencodedata`/`opencodeconfig`/`opencodecache` volume ownership | remove old devbox containers + volumes, rerun `setup-laptop.sh` (wipes sessions/DB/cache; fresh clones are clean) |
 | `getent hosts postgres` empty | not on same network | confirm compose file's `postgres` service name matches `DATABASE_URL` |
 | postgres `select 1` fails | bad env / not ready | `podman logs devbox-postgres`; healthcheck retries |
 | postgres MCP unavailable | wrong command/env or DB unreachable | confirm `node .../postgres-mcp/dist/index.js` + `DB_MAIN_URL: {env:DATABASE_URL}`; run node smoke test above |

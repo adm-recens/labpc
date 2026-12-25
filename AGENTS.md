@@ -96,6 +96,19 @@ Architecture (all decisions locked):
   `chrome-devtools-mcp@1.17.0` (`--headless --no-usage-statistics`, update
   checks disabled, cache/persistent Chrome profile in `opencodecache`). No
   runtime `npx`; git is NATIVE — no git MCP.
+- **Sessions/data:** sessions/messages/logs live in `opencodedata` volume
+  (`/home/devbox/.local/share/opencode/opencode.db`), keyed by container project
+  path `/projects/<rel>`. New project under `PROJECTS_DIR` is auto-visible as
+  `/projects/<project>` with its own history (no setup rerun). Stable project
+  path required; volume deletion wipes sessions/auth/DB/cache. `opencodeconfig`
+  = config, `opencodecache` = Chrome/Puppeteer cache, `pgdata` = shared dev
+  Postgres (`app_dev`; projects may create their own DBs). Project files stay on
+  host dirs (`/workspace`, `/projects`).
+- **Runtime installs:** agent is uid 1000 `keep-id`, no sudo. `npm install` and
+  git clones in project dirs persist on host (`/projects/<project>/node_modules`
+  etc.); `npx`/`~/.npm`/`~/.local/bin`/global npm/dnf/system installs are
+  ephemeral container rootfs or unavailable (pip/venv/Bun/Rust/Go/Java not
+  baked). Durable reusable tools must be baked into Containerfile + rebuilt.
 - **Archived packages AVOIDED:** `@modelcontextprotocol/server-postgres` +
   `server-git` are deprecated/archived — do not reintroduce.
 
@@ -111,6 +124,8 @@ Architecture (all decisions locked):
 5. verify (see README) — `opencode --version`, key-set, postgres smoke, baked
    skills/MCPs, `opencode run --print-logs "reply OK"`, host
    `cd ~/Projects/<project> && opencode`.
+Fresh clone + clean-volume rebuild was validated end to end with keep-id, baked
+skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once).
 
 ### Known first-run risks (from forensics)
 1. `opencode` binary may not be on PATH after `npm i -g opencode-ai` → use
@@ -130,6 +145,14 @@ Architecture (all decisions locked):
    non-keep-id mapping must be removed once (fresh clones are already clean).
 7. Host wrapper requires `~/.local/bin` on PATH; it rejects cwd outside
    `PROJECTS_DIR` and the labpc repo.
+8. Fresh laptop has no `~/.local/share/opencode/auth.json` (host opencode never
+   ran there): run key extraction on the authenticated workstation (Windows) or
+   paste `OPENROUTER_API_KEY` into `devbox/.env`; `auth.json` is unnecessary
+   when the env key is set.
+9. `PermissionDenied .../opencode/log/opencode.log` (or `opencode models`
+   blank/errors) after rebuild → stale pre-keep-id `opencodedata`/config/cache
+   volumes; remove old devbox volumes and rerun `setup-laptop.sh` (wipes
+   sessions/DB/cache).
 
 ## Toolchain status
 
@@ -138,8 +161,11 @@ Architecture (all decisions locked):
   Go, Java, etc.
 - **Rule agreed:** bake global/system tools into the Containerfile (survive
   rebuild); install project deps at runtime into the project dir (`/workspace`
-  for labpc, `/projects/<project>` for host projects). Never rely on `npm i -g`/
-  `dnf install` for long-term deps.
+  for labpc, `/projects/<project>` for host projects) — these persist on the
+  host. `npx`/`~/.npm`, `~/.local/bin`, global npm, and system installs are
+  ephemeral container rootfs or unavailable (uid 1000, no sudo); pip/venv and
+  other toolchains are not baked yet. Never rely on `npm i -g`/`dnf install` for
+  long-term deps.
 
 ## ProDesk server — current state
 
