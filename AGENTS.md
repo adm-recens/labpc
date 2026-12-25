@@ -34,20 +34,28 @@ Three sub-projects:
 ```
 AGENTS.md                        ← this file
 docs/
-  runbook.md                     ← ordered ops; Phase 7 = laptop devbox
-  superpowers/specs/             ← design docs (homelab + laptop-devenv)
+  runbook.md                     ← ordered ops; Phase 7 = laptop devbox, Phase 7b = testbox
+  superpowers/specs/             ← design docs (homelab + laptop-devenv + testbox)
   superpowers/plans/             ← implementation plans
 devbox/                          ← the containerized opencode dev env (LAPTOP)
   Containerfile                  ← UBI9 image: Node24 + opencode + plugins + baked MCPs/skills
-  compose.yaml                   ← agent + postgres:16 (service-name network, keep-id, /projects)
+  compose.yaml                   ← agent + app-postgres:16 (shared labpc-net, keep-id, /projects)
   opencode.json                  ← THE opencode config (plugins/skills/mcp)
   opencode-host.sh               ← host wrapper installed as ~/.local/bin/opencode
   .env.example                   ← template; copy → .env (gitignored)
   plugins/{caveman.js,caveman-config.cjs,graphify.js}
   skills/                        ← baked curated skills (engineering, ponytail, ui) + licenses
   README.md                      ← fresh-run + verify + host projects + rebuild + troubleshooting
+testbox/                         ← laptop app-hosting mimic (LAPTOP, LAN-exposed app only)
+  compose.yaml                   ← testbox-app on shared labpc-net; 8080→3000; env contract
+  Containerfile                  ← Node24 Alpine smoke app image (swap via APP_IMAGE/APP_BUILD_CONTEXT)
+  app/{package.json,server.js}   ← GET / + DB-backed GET /health
+  .env.example                   ← app image/ports + dedicated app_test DB creds
+  app.env.example                ← app-specific env (gitignored app.env)
+  README.md                      ← fresh-run + verify + app swap + dev convention + ops
 scripts/                         ← ProDesk build scripts (00–04, 10, 20)
-setup-laptop.sh                  ← one-shot laptop bootstrap
+setup-laptop.sh                  ← one-shot laptop devbox bootstrap
+setup-testbox.sh                 ← one-shot testbox bootstrap (shared app-postgres)
 .gitattributes                   ← LF enforcement for .sh/.cjs/Containerfile
 ```
 
@@ -67,10 +75,12 @@ setup-laptop.sh                  ← one-shot laptop bootstrap
 
 Architecture (all decisions locked):
 - **Rootless podman** + `podman-compose` (2 containers: `devbox-agent`,
-  `devbox-postgres`). No chromium container — chrome-devtools MCP self-launches
-  Chrome-for-Testing.
-- **Networking = service-name**, not 127.0.0.1. Agent reaches Postgres at
-  `postgres:5432` via `DATABASE_URL`.
+  `app-postgres`). No chromium container — chrome-devtools MCP self-launches
+  Chrome-for-Testing. `app-postgres` was renamed from `devbox-postgres`;
+  `setup-laptop.sh` removes the legacy container once (pgdata preserved).
+- **Networking = shared podman network `labpc-net` + service-name**, not
+  127.0.0.1. Agent reaches Postgres at `app-postgres:5432` via `DATABASE_URL`;
+  testbox joins `labpc-net` as an external network.
 - **Agent runs as invoking uid/gid via `userns_mode: "keep-id"`**
   (`DEVBOX_UID`/`DEVBOX_GID`, default `$(id -u)`), `HOME=/home/devbox`.
   Persistent volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
@@ -101,9 +111,10 @@ Architecture (all decisions locked):
   path `/projects/<rel>`. New project under `PROJECTS_DIR` is auto-visible as
   `/projects/<project>` with its own history (no setup rerun). Stable project
   path required; volume deletion wipes sessions/auth/DB/cache. `opencodeconfig`
-  = config, `opencodecache` = Chrome/Puppeteer cache, `pgdata` = shared dev
-  Postgres (`app_dev`; projects may create their own DBs). Project files stay on
-  host dirs (`/workspace`, `/projects`).
+  = config, `opencodecache` = Chrome/Puppeteer cache, `pgdata` = shared
+  Postgres container `app-postgres` (`app_dev` dev DB; projects may create
+  their own DBs; testbox uses `app_test`). Project files stay on host dirs
+  (`/workspace`, `/projects`).
 - **Runtime installs:** agent is uid 1000 `keep-id`, no sudo. `npm install` and
   git clones in project dirs persist on host (`/projects/<project>/node_modules`
   etc.); `npx`/`~/.npm`/`~/.local/bin`/global npm/dnf/system installs are
@@ -124,6 +135,8 @@ Architecture (all decisions locked):
 5. verify (see README) — `opencode --version`, key-set, postgres smoke, baked
    skills/MCPs, `opencode run --print-logs "reply OK"`, host
    `cd ~/Projects/<project> && opencode`.
+6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` then
+   `bash setup-testbox.sh`; LAN URL `http://<laptop-lan-ip>:8080/health`.
 Fresh clone + clean-volume rebuild was validated end to end with keep-id, baked
 skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once).
 
@@ -153,6 +166,34 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
    blank/errors) after rebuild → stale pre-keep-id `opencodedata`/config/cache
    volumes; remove old devbox volumes and rerun `setup-laptop.sh` (wipes
    sessions/DB/cache).
+
+## Testbox (laptop app-hosting mimic) — current state
+
+- **Purpose:** pre-production app testing on the laptop; mimics PROD app
+  runtime with loose controls. Only `testbox-app` is LAN-exposed.
+- **Compose:** `testbox/compose.yaml` — single `testbox-app` service on external
+  `labpc-net`, published `0.0.0.0:${TESTBOX_HOST_PORT:-8080}` → container
+  `${APP_PORT:-3000}`, env `DATABASE_URL` →
+  `postgresql://app_test:***@app-postgres:5432/app_test`.
+- **Shared DB:** reuses `app-postgres`; dedicated role `app_test` + DB
+  `app_test` created idempotently by `setup-testbox.sh`; dev `app_dev` untouched.
+- **Smoke app:** `testbox/app/` Node 24 Alpine; `GET /` info, `GET /health`
+  queries Postgres (`200 ok` / `503 degraded`). Proves build, env, LAN, DB.
+- **App contract:** `testbox/.env` — `APP_IMAGE` (default
+  `testbox-smoke:latest`), optional `APP_BUILD_CONTEXT`/`APP_DOCKERFILE` to
+  rebuild a real app, `APP_PORT`, `TESTBOX_HOST_PORT`, `TESTBOX_HEALTH_PATH`,
+  `TEST_DB_*`. App-specific env in gitignored `testbox/app.env` (copied from
+  `.env.example`). App must listen on `0.0.0.0:${APP_PORT}` and honor
+  `DATABASE_URL`. Re-run `bash setup-testbox.sh` to redeploy.
+- **Bootstrap:** `setup-testbox.sh` validates devbox migration (`app-postgres` +
+  `labpc-net`), creates test role/DB via psql `\gexec`, builds image, recreates
+  `testbox-app`, opens firewalld port when active, polls `/health`, prints
+  local/LAN/devbox URLs. Requires `bash setup-laptop.sh` first.
+- **Dev convention (documented only):** devbox hosts no app service; dev apps
+  run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
+  LAN-exposed.
+- **Out of scope:** Caddy/TLS/Cloudflare, Gitea/registry, auth, systemd, CI,
+  dev-app compose service. Test creds (`testpass`) and smoke app never promote.
 
 ## Toolchain status
 

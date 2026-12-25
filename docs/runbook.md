@@ -233,6 +233,36 @@ Other laptop fixes:
 - `podman-compose` missing → `sudo dnf install podman-compose`.
 - subuid/subgid missing → `setup-laptop.sh` adds them; **log out/in**, then re-run.
 - Skills/plugins not discovered → they are baked in `/opt/opencode/skills` and `/opt/opencode/node_modules/superpowers`; verify config copied (`podman exec devbox-agent cat /home/devbox/.config/opencode/opencode.json`) and look for `skill path not found` in `opencode run --print-logs`. No host sync needed.
+- Devbox Postgres is now `app-postgres` on shared `labpc-net` (was
+  `devbox-postgres`); re-run `bash setup-laptop.sh` once to migrate — the
+  legacy container is removed and `pgdata` (`app_dev`) is preserved.
+
+---
+
+## Phase 7b — Laptop testbox (app hosting mimic, optional)
+
+Testbox runs an app container on the laptop with loose controls so it can be
+exercised from the LAN before promoting to PROD. It reuses the devbox
+`app-postgres` container (dedicated `app_test` role/DB) and joins `labpc-net`.
+Docs: `testbox/README.md`. Requires Phase 7 devbox up first.
+
+```bash
+cd ~/labpc
+cp testbox/.env.example testbox/.env   # adjust port/creds/APP_* if needed
+bash setup-testbox.sh                  # role/DB + build + up + firewalld + health
+```
+
+**Gate ✅ (testbox):**
+- [ ] `curl http://127.0.0.1:8080/health` → `{"status":"ok","database":"up"}`.
+- [ ] From another LAN device: `curl http://<laptop-lan-ip>:8080/health` works.
+- [ ] From devbox-agent: `curl http://testbox-app:3000/health` works.
+- [ ] `podman exec app-postgres psql -U app_test -d app_test -c 'select 1'`
+      succeeds; `app_dev` still works.
+- [ ] Re-running `bash setup-testbox.sh` is idempotent.
+
+> Only `testbox-app` is LAN-exposed (`0.0.0.0:8080`). Devbox serves no app; dev
+> runs are on-demand and local-only (`127.0.0.1:<dev-port>`, DB `app_dev`).
+> Testbox has no Caddy/TLS/auth and test credentials (`testpass`) never promote.
 
 ---
 
