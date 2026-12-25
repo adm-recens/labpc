@@ -36,7 +36,7 @@ AGENTS.md                        ← this file
 docs/
   runbook.md                     ← ordered ops; Phase 7 = laptop devbox, Phase 7b = testbox
   superpowers/specs/             ← design docs (homelab + laptop-devenv + testbox)
-  superpowers/plans/             ← implementation plans
+  superpowers/plans/             ← implementation plans (devbox 2026-12-20, testbox 2026-12-26)
 devbox/                          ← the containerized opencode dev env (LAPTOP)
   Containerfile                  ← UBI9 image: Node24 + opencode + plugins + baked MCPs/skills
   compose.yaml                   ← agent + app-postgres:16 (shared labpc-net, keep-id, /projects)
