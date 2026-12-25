@@ -77,9 +77,19 @@ fi
 log "building devbox image..."
 podman build -t devbox:latest -f "$SCRIPT_DIR/devbox/Containerfile" "$SCRIPT_DIR/devbox/"
 
-log "starting devbox (agent + postgres)..."
+log "starting devbox (agent + app-postgres)..."
 export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR PROJECTS_DIR XDG_RUNTIME_DIR \
        DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY
+# Remove legacy/old containers so the rename devbox-postgres -> app-postgres,
+# the shared labpc-net network and the new DATABASE_URL take effect. Named
+# volumes (pgdata, opencodedata, ...) are preserved.
+if podman ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'devbox-postgres'; then
+  log "removing legacy devbox-postgres container (renamed app-postgres; pgdata volume preserved)..."
+  podman rm -f devbox-postgres >/dev/null 2>&1 || warn "could not remove legacy devbox-postgres"
+fi
+if podman ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'devbox-agent'; then
+  podman rm -f devbox-agent >/dev/null 2>&1 || warn "could not remove old devbox-agent"
+fi
 podman-compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
 
 # --- install opencode config into the container (NOT repo-root .opencode/, so
@@ -115,5 +125,5 @@ ok "devbox up."
 ok "  enter agent:   podman exec -it devbox-agent bash"
 ok "  host projects: cd $PROJECTS_DIR/<project> && opencode"
 ok "  labpc repo:    cd $REPO_DIR && opencode"
-ok "  verify pg:     podman exec devbox-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"
+ok "  verify pg:     podman exec app-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"
 ok "  then run the smoke test in devbox/README.md"

@@ -1,8 +1,9 @@
 # devbox — agent + postgres sidecar over a shared podman network.
 # Rootless podman via podman-compose.
 #
-# Networking: podman-compose puts both containers on the same network, so the
-# agent reaches Postgres by SERVICE NAME (`postgres`), NOT 127.0.0.1.
+# Networking: podman-compose puts both containers on the explicit shared
+# network `labpc-net` (testbox joins it as external), so the agent reaches
+# Postgres by SERVICE NAME (`app-postgres`), NOT 127.0.0.1.
 # There is NO chromium service: chrome-devtools-mcp launches its own
 # Chrome-for-Testing instance (--headless) inside the agent.
 #
@@ -27,8 +28,8 @@ services:
     working_dir: /workspace
     environment:
       - HOME=/home/devbox
-      # Postgres sidecar is reachable by service name on the compose network.
-      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}
+      # Postgres is reachable by service name on the shared labpc-net network.
+      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@app-postgres:5432/${PG_DB}
       # Provider API keys (from devbox/.env, gitignored).
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
@@ -44,16 +45,20 @@ services:
       - opencodeconfig:/home/devbox/.config/opencode:Z
       # persistent tool caches (Puppeteer/Chrome-for-Testing, chrome profile)
       - opencodecache:/home/devbox/.cache:Z
+    networks:
+      - labpc-net
     stdin_open: true
     tty: true
     command: ["sleep", "infinity"]
     depends_on:
-      - postgres
+      - app-postgres
 
-  postgres:
+  app-postgres:
     image: docker.io/library/postgres:16
-    container_name: devbox-postgres
-    hostname: postgres
+    container_name: app-postgres
+    hostname: app-postgres
+    networks:
+      - labpc-net
     volumes:
       # persist dev DB across container restarts (destroyed only on `down -v`)
       - pgdata:/var/lib/postgresql/data
@@ -66,6 +71,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+networks:
+  labpc-net:
+    name: labpc-net
 
 volumes:
   pgdata:

@@ -77,7 +77,7 @@ Path mappings:
 
 - Other directories are rejected; move/edit project under `PROJECTS_DIR` or set
   `PROJECTS_DIR` in `devbox/.env` and re-run `bash setup-laptop.sh`.
-- Wrapper auto-starts `devbox-agent`/`devbox-postgres` if stopped. If the
+- Wrapper auto-starts `devbox-agent`/`app-postgres` if stopped. If the
   container was never created, run `bash setup-laptop.sh`.
 - `~/.local/bin` must be on `PATH` (else call `~/.local/bin/opencode`).
 - Project files stay on the Fedora host at their original path; opencode runs in
@@ -97,7 +97,7 @@ opencode
 ## Verify (first run)
 
 ```bash
-podman ps                                          # devbox-agent + devbox-postgres "Up"
+podman ps                                          # devbox-agent + app-postgres "Up"
 podman exec devbox-agent opencode --version         # binary on PATH?
 podman exec devbox-agent sh -c 'test -n "$OPENROUTER_API_KEY" && echo key-set || echo key-empty'
 podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepseek-v4-pro"'
@@ -106,9 +106,9 @@ podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepsee
 # successfully". timeout exit 124 is expected (stdio server waits for input).
 podman exec devbox-agent sh -c 'DB_MAIN_URL="$DATABASE_URL" timeout 5 node /opt/opencode/node_modules/postgres-mcp/dist/index.js'
 
-podman exec devbox-agent sh -c 'getent hosts postgres'       # DNS -> IP
-podman exec devbox-postgres psql -U admin -d app_dev -c 'select 1'
-podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'         # postgres:5432 form
+podman exec devbox-agent sh -c 'getent hosts app-postgres'   # DNS -> IP
+podman exec app-postgres psql -U admin -d app_dev -c 'select 1'
+podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'         # app-postgres:5432 form
 
 # config landed in the container
 podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json
@@ -144,7 +144,7 @@ Most likely fresh-run failures:
 
 ```bash
 git pull
-podman rm -f devbox-agent devbox-postgres      # or podman-compose down with env exported
+podman rm -f devbox-agent app-postgres      # or podman-compose down with env exported
 bash setup-laptop.sh                           # rebuild image + start + re-copy config
 ```
 
@@ -209,7 +209,12 @@ dir; `.gitignore` `node_modules`/`.venv`.
 | Service | Role | Reach from agent |
 |---------|------|------------------|
 | `devbox-agent` | opencode + MCPs | — |
-| `devbox-postgres` | dev DB (postgres:16) | `postgres:5432` (service name) |
+| `app-postgres` | dev DB (postgres:16) | `app-postgres:5432` (service name) |
+
+`app-postgres` and `devbox-agent` join the explicit shared podman network
+`labpc-net` (testbox joins the same network as an external network). The
+container was previously named `devbox-postgres`; `setup-laptop.sh` removes
+that legacy container once and preserves the `pgdata` volume.
 
 There is **no chromium container**: the chrome-devtools MCP launches its own
 Chrome-for-Testing instance (`--headless`) inside the agent on demand.
@@ -284,8 +289,8 @@ re-run `bash setup-laptop.sh`.
 | `cwd not mounted in devbox` | project outside `PROJECTS_DIR` and repo | move project under `PROJECTS_DIR`, or set `PROJECTS_DIR` in `devbox/.env` and rerun setup |
 | write denied / files owned root in `/projects` or `/workspace` | userns mapping not `keep-id`, or old pre-keep-id volumes | confirm `userns_mode: "keep-id"` in `devbox/compose.yaml`; remove old devbox volumes and rerun setup |
 | `PermissionDenied ... /home/devbox/.local/share/opencode/log/opencode.log` (or `opencode models` blank/errors) | stale pre-keep-id `opencodedata`/`opencodeconfig`/`opencodecache` volume ownership | remove old devbox containers + volumes, rerun `setup-laptop.sh` (wipes sessions/DB/cache; fresh clones are clean) |
-| `getent hosts postgres` empty | not on same network | confirm compose file's `postgres` service name matches `DATABASE_URL` |
-| postgres `select 1` fails | bad env / not ready | `podman logs devbox-postgres`; healthcheck retries |
+| `getent hosts app-postgres` empty | not on same network | confirm both services use `labpc-net` and `DATABASE_URL` host is `app-postgres` |
+| postgres `select 1` fails | bad env / not ready | `podman logs app-postgres`; healthcheck retries |
 | postgres MCP unavailable | wrong command/env or DB unreachable | confirm `node .../postgres-mcp/dist/index.js` + `DB_MAIN_URL: {env:DATABASE_URL}`; run node smoke test above |
 | skills not discovered | baked paths missing / wrong config | check `ls /opt/opencode/skills`; `podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json`; look for `skill path not found` in `opencode run --print-logs` |
 | filesystem MCP errors "Node 24+" | node too old | `podman exec devbox-agent node --version` should be v24.x |
