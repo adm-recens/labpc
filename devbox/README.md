@@ -2,6 +2,9 @@
 
 Containerized opencode + MCPs + podman + Postgres sidecar. Run the `admin`-user
 laptop's dev loop here; promote finished images to the ProDesk registry later.
+Everything the agent needs (opencode config, plugins, MCP packages, curated
+skills) is baked into the image or mounted from the labpc repo — no host
+`~/.config/opencode` copy/sync required.
 
 ## Fresh-run instructions (first time on the laptop)
 
@@ -24,14 +27,8 @@ for p in ('openrouter','moonshotai'):
 EOF
 #    paste the printed lines into devbox/.env  (values never leave your terminal)
 
-# 4. edit devbox/.env — set PG_PASSWORD (or leave "devpass" for local dev)
-
-# 4b. sync the skill set from your Windows workstation (the laptop starts empty).
-#     On the WINDOWS machine (git-bash/WSL), run:
-#       bash scripts/sync-skills.sh <laptop-user> <laptop-ip>
-#     then on the LAPTOP:
-#       mkdir -p ~/.config/opencode && cd ~/.config/opencode
-#       tar -xzf /tmp/opencode-skills.*.tar.gz && rm /tmp/opencode-skills.*.tar.gz
+# 4. edit devbox/.env — set PG_PASSWORD (or leave "devpass" for local dev).
+#    Optional: PROJECTS_DIR=/home/admin/Projects (defaults to ~/Projects).
 
 # 5. pre-flight
 sudo dnf install -y git curl
@@ -39,73 +36,129 @@ sudo -v                       # confirm sudo works for `admin`
 getenforce                    # expect "Enforcing" (leave it)
 free -h && df -h /            # ~12 GB RAM, free disk
 
-# 6. build + start (also installs the opencode config into the container)
+# 6. build + start (installs config + host `opencode` wrapper)
 bash setup-laptop.sh
 ```
 
-> **Where the config lives:** `devbox/opencode.json` (git-tracked). `setup-laptop.sh`
-> copies it into the container at `/home/devbox/.config/opencode/opencode.json`
-> (persisted in the `opencodeconfig` volume). It is deliberately NOT at repo root,
-> so your host opencode never reads it.
+> **Where the config lives:** `devbox/opencode.json` (git-tracked).
+> `setup-laptop.sh` copies it into the container at
+> `/home/devbox/.config/opencode/opencode.json` (persisted in the
+> `opencodeconfig` volume). It is deliberately NOT at repo root, so the host's
+> opencode never reads it.
 
-## Verify (first run — catches the 3 known unknowns)
+## Run opencode on host projects
+
+`setup-laptop.sh` installs `~/.local/bin/opencode` (symlink to
+`devbox/opencode-host.sh`) and mounts `PROJECTS_DIR` (default `~/Projects`) into
+the running agent at `/projects`.
+
+```bash
+cd ~/Projects/app1
+opencode                  # TUI inside devbox-agent with cwd /projects/app1
+opencode run "..."        # one-shot; args/TTY forwarded
+opencode --version
+```
+
+Path mappings:
+
+| Host path | Container path |
+|-----------|----------------|
+| `$PROJECTS_DIR` | `/projects` |
+| `$PROJECTS_DIR/app1` | `/projects/app1` |
+| `/home/admin/labpc` (repo) | `/workspace` |
+| `/home/admin/labpc/<sub>` | `/workspace/<sub>` |
+
+- Other directories are rejected; move/edit project under `PROJECTS_DIR` or set
+  `PROJECTS_DIR` in `devbox/.env` and re-run `bash setup-laptop.sh`.
+- Wrapper auto-starts `devbox-agent`/`devbox-postgres` if stopped. If the
+  container was never created, run `bash setup-laptop.sh`.
+- `~/.local/bin` must be on `PATH` (else call `~/.local/bin/opencode`).
+- Project files stay on the Fedora host at their original path; opencode runs in
+  the container. Project dependencies/tooling live with the project (or in the
+  image if added to the Containerfile).
+
+Inside the container, edit the labpc repo config as usual:
+
+```bash
+podman exec -it devbox-agent bash
+cd /workspace
+git config user.name "Your Name"     # repo-local git identity persists on host
+git config user.email "you@example.com"
+opencode
+```
+
+## Verify (first run)
 
 ```bash
 podman ps                                          # devbox-agent + devbox-postgres "Up"
-podman exec devbox-agent opencode --version         # unknown #1: binary on PATH?
-podman exec devbox-agent npx -y postgres-mcp --help # unknown #2: postgres-mcp CLI
+podman exec devbox-agent opencode --version         # binary on PATH?
+podman exec devbox-agent sh -c 'test -n "$OPENROUTER_API_KEY" && echo key-set || echo key-empty'
+podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepseek-v4-pro"'
+
+# postgres-mcp smoke test — expect "Connection to database 'main' established
+# successfully". timeout exit 124 is expected (stdio server waits for input).
+podman exec devbox-agent sh -c 'DB_MAIN_URL="$DATABASE_URL" timeout 5 node /opt/opencode/node_modules/postgres-mcp/dist/index.js'
+
 podman exec devbox-agent sh -c 'getent hosts postgres'       # DNS -> IP
 podman exec devbox-postgres psql -U admin -d app_dev -c 'select 1'
 podman exec devbox-agent sh -c 'echo "$DATABASE_URL"'         # postgres:5432 form
 
-# config actually landed in the container (the fix that makes plugins/skills load)
+# config landed in the container
 podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json
 
-# skills + plugins + provider now discoverable
-podman exec devbox-agent sh -c 'cd /workspace && opencode run --print-logs "list skills" 2>&1 | grep -iE "superpowers|brainstorming|spec-driven|openrouter|error|unauth"'
+# baked skills + MCP packages present
+podman exec devbox-agent sh -c 'ls /opt/opencode/skills; ls /opt/opencode/node_modules/superpowers/skills | head'
+podman exec devbox-agent sh -c 'ls /opt/opencode/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js /opt/opencode/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js'
+
+# full config smoke test (model + plugins + skills + MCP startup)
+podman exec devbox-agent sh -c 'cd /workspace && timeout 60 opencode run --print-logs "reply OK" 2>&1 | tail -50'
+
+# host wrapper
+test -L ~/.local/bin/opencode && readlink -f ~/.local/bin/opencode
+cd ~/Projects && mkdir -p demo && cd demo && opencode --version
 ```
 
-Two most likely fresh-run failures:
+Most likely fresh-run failures:
 1. **`opencode` not found** (`npm i -g opencode-ai` bin not on PATH) →
    `podman exec devbox-agent bash -c 'curl -fsSL https://opencode.ai/install | bash'`
-2. **chrome-devtools stalls** (needs outbound https to download Chrome-for-Testing) →
-   `podman exec devbox-agent curl -I https://example.com`
+2. **chrome-devtools stalls on first browser use** (it downloads
+   Chrome-for-Testing once; needs outbound https) →
+   `podman exec devbox-agent curl -I https://example.com`; cached in the
+   `opencodecache` volume afterwards.
+3. **`key-empty`** → set `OPENROUTER_API_KEY` in `devbox/.env` (or run
+   `opencode auth login` inside the agent), then re-run `bash setup-laptop.sh`
+   (or recreate the agent) so the env is loaded. Default model
+   `openrouter/deepseek/deepseek-v4-pro` needs an OpenRouter key.
+4. **`cwd not mounted in devbox`** from wrapper → project must live under
+   `PROJECTS_DIR` or the labpc repo; adjust `PROJECTS_DIR` in `devbox/.env` and
+   re-run setup.
 
 ## Rebuild (after changing config/toolchain, or starting over)
 
 ```bash
-git pull                                        # get latest labpc
-podman-compose -f devbox/compose.yaml down      # stop + remove containers (keeps volumes)
-# or wipe everything including data: podman-compose down -v
-bash setup-laptop.sh                            # rebuild image + start + re-copy config
+git pull
+podman rm -f devbox-agent devbox-postgres      # or podman-compose down with env exported
+bash setup-laptop.sh                           # rebuild image + start + re-copy config
 ```
 
-## Enter the agent
-
-```bash
-podman exec -it devbox-agent bash
-git config --global user.name "Your Name"
-git config --global user.email "you@you.com"
-# only if you skipped the .env keys above:
-# opencode auth login
-cd /workspace
-opencode
-```
+Fresh/clean state: also remove the devbox named volumes (`podman volume ls`;
+remove `devbox_*`/project volumes). That wipes the dev DB, opencode sessions,
+and the browser cache. Pre-keep-id volumes must be removed once because their
+ownership differs.
 
 ## Authentication
 
 - Config lives at **`devbox/opencode.json`** — NOT repo-root — and
   `setup-laptop.sh` copies it into the agent's `/home/devbox/.config/opencode/`
-  (the persistent `opencodeconfig` volume). This keeps the config out of the
-  host opencode's discovery path, so only the in-container opencode reads it.
-- If you paste `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` into `devbox/.env`,
-  opencode reads them via `{env:...}` — **no interactive login, and the keys
-  survive rebuilds** (they come from env, not the container filesystem).
-- Otherwise, run `opencode auth login` once inside the agent; the resulting
-  `auth.json` persists in the `opencodedata` named volume.
-- The agent runs as your uid (default `$(id -u)`, i.e. `admin` = 1000), with
-  a fixed `HOME=/home/devbox`. Session/cache state lives in two named volumes
-  (`opencodedata`, `opencodeconfig`), so nothing is lost on `down`/rebuild.
+  (the persistent `opencodeconfig` volume).
+- `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` in `devbox/.env` are passed into the
+  container env; opencode reads them from the environment (no `providers` block
+  needed). Keys survive rebuilds because they come from env, not container state.
+- Otherwise run `opencode auth login` inside the agent; `auth.json` persists in
+  the `opencodedata` named volume.
+- The agent runs as your uid/gid via `userns_mode: "keep-id"` (host and
+  container UID/GID map 1:1), with fixed `HOME=/home/devbox`. Persistent named
+  volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
 
 ## Services
 
@@ -117,48 +170,80 @@ opencode
 There is **no chromium container**: the chrome-devtools MCP launches its own
 Chrome-for-Testing instance (`--headless`) inside the agent on demand.
 
-## MCP servers (all stdio)
+## MCP servers (all stdio, baked into image)
 
-- **filesystem** — `@modelcontextprotocol/server-filesystem`, scoped to `/workspace` (needs Node 24 — baked into image)
-- **postgres** — `postgres-mcp`, uses `DATABASE_URL` env (inherited from agent)
-- **chrome-devtools** — `chrome-devtools-mcp@latest`, `--headless --no-usage-statistics`
+All packages are installed at build time under `/opt/opencode/node_modules` and
+launched via absolute `node` paths — no runtime `npx` downloads.
+
+- **filesystem** — `@modelcontextprotocol/server-filesystem@2.5.0`, allowed
+  roots `/workspace` and `/projects` (`node .../dist/index.js`)
+- **postgres** — `postgres-mcp@1.0.4` (llm-graph), launched as
+  `node /opt/opencode/node_modules/postgres-mcp/dist/index.js`; reads
+  `DB_MAIN_URL` mapped from `DATABASE_URL` via `{env:DATABASE_URL}`
+- **chrome-devtools** — `chrome-devtools-mcp@1.17.0`, `--headless
+  --no-usage-statistics`, update checks disabled; cache in `opencodecache`
 - git — **not a separate MCP**; opencode has native git tools
 
 ## Promotion (when the ProDesk is live)
 
 ```bash
-podman build -t "${REGISTRY_HOST}/$(basename "$PWD"):latest" .
+podman build -t "${REGISTRY_HOST}/devbox:latest" -f devbox/Containerfile devbox/
 podman login "${REGISTRY_HOST}" --username admin --password "${REGISTRY_PUSH_TOKEN}"
-podman push "${REGISTRY_HOST}/$(basename "$PWD"):latest"
+podman push "${REGISTRY_HOST}/devbox:latest"
 # on ProDesk CT 103 (app docker host):
 #   docker pull ... && docker compose up -d
 ```
 
-## Skills
+## Skills (baked into image)
 
-All host skills are mounted read-only under `/skills/*`. Only the engineering
-subset is advertised (see `devbox/opencode.json` `skills` array). Load any other
-mounted skill by id with `@skill-id`. Superpowers self-registers via its plugin.
+Curated skill sets are vendored under `devbox/skills/`, copied to
+`/opt/opencode/skills/` in the image, and listed in `devbox/opencode.json`.
+No host skill directory, mount, or sync script is needed.
 
-Skill placement is done by `scripts/sync-skills.sh` (source host → laptop);
-without that sync, `<$HOME/.config/opencode/skills>` and `vendors/*` on the
-laptop are empty and nothing is imported.
+- **Superpowers** — npm package + plugin (`v7.1.0`), auto-registers 15 skills
+  (brainstorming, writing-plans, systematic-debugging, TDD, etc.)
+- **Engineering** — 18 skills from `addyosmani/agent-skills`
+  (planning-and-task-breakdown, spec-driven-development,
+  incremental-implementation, test-driven-development,
+  debugging-and-error-recovery, code-review-and-quality, code-simplification,
+  api-and-interface-design, security-and-hardening, frontend-ui-engineering,
+  ci-cd-and-automation, observability-and-instrumentation,
+  performance-optimization, documentation-and-adrs, deprecation-and-migration,
+  git-workflow-and-versioning, shipping-and-launch, context-engineering)
+- **Ponytail** — 6 skills (`ponytail`, `ponytail-audit`, `ponytail-debt`,
+  `ponytail-gain`, `ponytail-help`, `ponytail-review`)
+- **UI** — `ui-ux-pro-max` (full data + scripts; Python3 is baked) plus curated
+  substantive open-design skills (`frontend-design`, `redesign-skill`,
+  `impeccable-design-polish`, `stitch-skill`, `minimalist-skill`,
+  `brutalist-skill`, `taste-skill`, `design-brief`, `soft-skill`,
+  `gpt-tasteskill`, `emilkowalski-motion`, `image-to-code-skill`, `brandkit`)
+
+Use a skill with `@skill-id` (or the `skill` tool). Project-local skills under
+`<project>/.opencode/skills/` also work automatically. To add/change baked
+skills, edit `devbox/skills/` (keep `ATTRIBUTION.md`/licenses current) and
+re-run `bash setup-laptop.sh`.
 
 ## Notes & troubleshooting
 
-- SELinux stays **enforcing**; bind mounts carry `:Z`/`:z` labels.
+- SELinux stays **enforcing**; bind mounts carry `:Z` labels.
 - Rootless podman only — no root daemon, no `docker` group.
-- Browser + Chrome-for-Testing download on first chrome-devtools use (12 GB budget swing factor).
+- First chrome-devtools browser launch downloads Chrome-for-Testing once
+  (`opencodecache` volume persists it across rebuilds).
+- `scripts/sync-skills.sh` was removed; skills are baked in the image.
 
 **Troubleshooting map**
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `podman ps` missing a container | first-run crash | `podman logs <name>` |
+| `opencode` not found on Fedora host | `~/.local/bin` not on PATH or setup not run | check `ls -l ~/.local/bin/opencode`; add `~/.local/bin` to PATH; re-run `bash setup-laptop.sh` |
+| `cwd not mounted in devbox` | project outside `PROJECTS_DIR` and repo | move project under `PROJECTS_DIR`, or set `PROJECTS_DIR` in `devbox/.env` and rerun setup |
+| write denied / files owned root in `/projects` or `/workspace` | userns mapping not `keep-id`, or old pre-keep-id volumes | confirm `userns_mode: "keep-id"` in `devbox/compose.yaml`; remove old devbox volumes and rerun setup |
 | `getent hosts postgres` empty | not on same network | confirm compose file's `postgres` service name matches `DATABASE_URL` |
 | postgres `select 1` fails | bad env / not ready | `podman logs devbox-postgres`; healthcheck retries |
-| skills not discovered | plugin not loaded | `podman exec devbox-agent opencode plugin list` |
+| postgres MCP unavailable | wrong command/env or DB unreachable | confirm `node .../postgres-mcp/dist/index.js` + `DB_MAIN_URL: {env:DATABASE_URL}`; run node smoke test above |
+| skills not discovered | baked paths missing / wrong config | check `ls /opt/opencode/skills`; `podman exec devbox-agent head -5 /home/devbox/.config/opencode/opencode.json`; look for `skill path not found` in `opencode run --print-logs` |
 | filesystem MCP errors "Node 24+" | node too old | `podman exec devbox-agent node --version` should be v24.x |
-| chrome-devtools fails | browser download blocked | `podman logs devbox-agent`; ensure outbound https works |
+| chrome-devtools fails/slow first time | browser download blocked/slow | `podman logs devbox-agent`; confirm outbound https; cache in `opencodecache` |
 | mount permission denied | no subuid/subgid | `podman info`; re-run setup (adds ranges) |
 | `podman.sock` not found | XDG_RUNTIME_DIR wrong | confirm socket at `$XDG_RUNTIME_DIR/podman/podman.sock` |

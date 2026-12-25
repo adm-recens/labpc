@@ -38,13 +38,15 @@ docs/
   superpowers/specs/             ← design docs (homelab + laptop-devenv)
   superpowers/plans/             ← implementation plans
 devbox/                          ← the containerized opencode dev env (LAPTOP)
-  Containerfile                  ← UBI9 image: Node24 + opencode + plugins
-  compose.yaml                   ← agent + postgres:16 (service-name network)
-  opencode.json                  ← THE opencode config (plugins/skills/mcp/providers)
+  Containerfile                  ← UBI9 image: Node24 + opencode + plugins + baked MCPs/skills
+  compose.yaml                   ← agent + postgres:16 (service-name network, keep-id, /projects)
+  opencode.json                  ← THE opencode config (plugins/skills/mcp)
+  opencode-host.sh               ← host wrapper installed as ~/.local/bin/opencode
   .env.example                   ← template; copy → .env (gitignored)
   plugins/{caveman.js,caveman-config.cjs,graphify.js}
-  README.md                      ← fresh-run + verify + rebuild + troubleshooting
-scripts/                         ← ProDesk build scripts (00–04, 10, 20) + sync-skills.sh
+  skills/                        ← baked curated skills (engineering, ponytail, ui) + licenses
+  README.md                      ← fresh-run + verify + host projects + rebuild + troubleshooting
+scripts/                         ← ProDesk build scripts (00–04, 10, 20)
 setup-laptop.sh                  ← one-shot laptop bootstrap
 .gitattributes                   ← LF enforcement for .sh/.cjs/Containerfile
 ```
@@ -55,8 +57,8 @@ setup-laptop.sh                  ← one-shot laptop bootstrap
 
 - This directory is opened by the Windows workstation's opencode too.
 - A repo-root `.opencode/opencode.json` gets merged into the HOST opencode's
-  config, which points at container-only paths (`/opt/opencode/...`, `/skills/...`)
-  and a mismatched model → **breaks the host session entirely**.
+  config, which points at container-only paths (`/opt/opencode/...`) and a
+  mismatched model → **breaks the host session entirely**.
 - The devbox config MUST stay at `devbox/opencode.json`, and `setup-laptop.sh`
   copies it into the container (`/home/devbox/.config/opencode/opencode.json`,
   the `opencodeconfig` volume). Container-only. Host never sees it.
@@ -69,41 +71,65 @@ Architecture (all decisions locked):
   Chrome-for-Testing.
 - **Networking = service-name**, not 127.0.0.1. Agent reaches Postgres at
   `postgres:5432` via `DATABASE_URL`.
-- **Agent runs as invoking uid/gid** (`DEVBOX_UID`/`DEVBOX_GID`, default
-  `$(id -u)`), `HOME=/home/devbox`. Persistent volumes: `pgdata`, `opencodedata`,
-  `opencodeconfig`.
+- **Agent runs as invoking uid/gid via `userns_mode: "keep-id"`**
+  (`DEVBOX_UID`/`DEVBOX_GID`, default `$(id -u)`), `HOME=/home/devbox`.
+  Persistent volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
+  Host bind mounts: labpc repo → `/workspace`; `${PROJECTS_DIR}` (default
+  `~/Projects`) → `/projects`.
+- **Host wrapper** = `devbox/opencode-host.sh` symlinked to `~/.local/bin/opencode`
+  by `setup-laptop.sh`. Maps host cwd under `PROJECTS_DIR` → `/projects/<rel>`
+  and labpc repo → `/workspace/<rel>`, auto-starts stopped containers, then
+  `podman exec` runs opencode in the agent (`opencode`, `opencode run ...`).
 - **Auth** = env-var provider keys (`OPENROUTER_API_KEY`/`MOONSHOT_API_KEY`) in
-  gitignored `devbox/.env`, wired via `providers.*.options.apiKey` = `{env:...}`.
+  gitignored `devbox/.env`; opencode reads them automatically from env.
   Model = `openrouter/deepseek/deepseek-v4-pro`.
-- **Skills** = mounted read-only from laptop host `~/.config/opencode/{skills,
-  vendors/*/skills}` → `/skills/*`. Only an engineering subset (18 skill dirs) is
-  advertised in `devbox/opencode.json` `skills` array (lean token cost). Full set
-  loadable by `@skill-id`. Superpowers self-registers via its plugin.
-- **MCPs (stdio, maintained packages):** `@modelcontextprotocol/server-filesystem`
-  (Node24 required), `postgres-mcp` (llm-graph), `chrome-devtools-mcp@latest`
-  (`--headless --no-usage-statistics`). Git is NATIVE — no git MCP.
+- **Skills** = baked into image under `/opt/opencode/skills/{engineering,
+  ponytail,ui}` from vendored `devbox/skills/` (see `ATTRIBUTION.md`), plus
+  superpowers skills auto-registered by its plugin (npm package pinned
+  `v7.1.0`). No host skill mounts, no `sync-skills.sh`. `opencode.json` lists
+  the baked roots for automatic discovery; project-local `.opencode/skills/`
+  also works.
+- **MCPs (stdio, maintained packages, baked into image):**
+  `@modelcontextprotocol/server-filesystem@2.5.0` (Node24; roots `/workspace`
+  + `/projects`), `postgres-mcp@1.0.4` (llm-graph; launched with `node` because
+  its bin lacks shebang, env `DB_MAIN_URL` mapped from `DATABASE_URL`),
+  `chrome-devtools-mcp@1.17.0` (`--headless --no-usage-statistics`, update
+  checks disabled, cache/persistent Chrome profile in `opencodecache`). No
+  runtime `npx`; git is NATIVE — no git MCP.
 - **Archived packages AVOIDED:** `@modelcontextprotocol/server-postgres` +
   `server-git` are deprecated/archived — do not reintroduce.
 
 ### Laptop setup sequence (from `devbox/README.md`, Phase 7)
 
 1. `git clone https://github.com/adm-recens/labpc.git && cd labpc`
-2. `cp devbox/.env.example devbox/.env` (set `PG_PASSWORD`; optionally paste keys)
-3. **Sync skills** (laptop starts with none): from Windows run
-   `bash scripts/sync-skills.sh admin <laptop-ip>`, then on laptop extract into
-   `~/.config/opencode/`.
-4. pre-flight (`dnf install git curl`, `sudo -v`, `getenforce`=Enforcing,
+2. `cp devbox/.env.example devbox/.env` (set `PG_PASSWORD`; optionally paste keys
+   and `PROJECTS_DIR`, default `~/Projects`)
+3. pre-flight (`dnf install git curl`, `sudo -v`, `getenforce`=Enforcing,
    `free -h`/`df -h`)
-5. `bash setup-laptop.sh` (builds image, starts, copies config into container)
-6. verify (see README) — especially `podman exec devbox-agent head -5
-   /home/devbox/.config/opencode/opencode.json`.
+4. `bash setup-laptop.sh` (builds image + starts + copies config + installs
+   `~/.local/bin/opencode` wrapper)
+5. verify (see README) — `opencode --version`, key-set, postgres smoke, baked
+   skills/MCPs, `opencode run --print-logs "reply OK"`, host
+   `cd ~/Projects/<project> && opencode`.
 
 ### Known first-run risks (from forensics)
 1. `opencode` binary may not be on PATH after `npm i -g opencode-ai` → use
    opencode's installer `curl -fsSL https://opencode.ai/install | bash`.
-2. `postgres-mcp` may want a flag other than `DATABASE_URL` → check
-   `npx -y postgres-mcp --help`.
-3. chrome-devtools first-run downloads Chrome-for-Testing (needs outbound https).
+2. ~~`postgres-mcp` may want a flag other than `DATABASE_URL`~~ → **resolved**:
+   package reads `DB_MAIN_URL`; config maps it from `DATABASE_URL`, and image
+   runs `node /opt/opencode/node_modules/postgres-mcp/dist/index.js` (no npm bin
+   shebang). Do not test with `npx -y postgres-mcp --help` (bin broken; no --help).
+3. chrome-devtools first browser use downloads Chrome-for-Testing once (needs
+   outbound https); cached in `opencodecache` volume.
+4. `OPENROUTER_API_KEY` empty in `devbox/.env` → default model fails with
+   `ProviderModelNotFoundError`/no OpenRouter models; set key then recreate agent.
+5. Rootless UBI pull: use `registry.access.redhat.com/ubi9/ubi:latest` (quay
+   anonymous pull of `redhat/ubi9` is gated).
+6. Rootless UID mapping: compose uses `userns_mode: "keep-id"` so host files in
+   `/workspace` and `/projects` are writable; volumes created with the old
+   non-keep-id mapping must be removed once (fresh clones are already clean).
+7. Host wrapper requires `~/.local/bin` on PATH; it rejects cwd outside
+   `PROJECTS_DIR` and the labpc repo.
 
 ## Toolchain status
 
@@ -111,8 +137,9 @@ Architecture (all decisions locked):
 - **Missing (deferred by user, "work on toolchain later"):** pip/venv, Bun, Rust,
   Go, Java, etc.
 - **Rule agreed:** bake global/system tools into the Containerfile (survive
-  rebuild); install project deps at runtime into `/workspace` (persistent, it's
-  the repo bind-mount). Never rely on `npm i -g`/`dnf install` for long-term deps.
+  rebuild); install project deps at runtime into the project dir (`/workspace`
+  for labpc, `/projects/<project>` for host projects). Never rely on `npm i -g`/
+  `dnf install` for long-term deps.
 
 ## ProDesk server — current state
 

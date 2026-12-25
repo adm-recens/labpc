@@ -22,16 +22,23 @@ PG_PASSWORD="${PG_PASSWORD:-devpass}"
 PG_DB="${PG_DB:-app_dev}"
 # repo root = parent of devbox/ (and this script)
 export REPO_DIR="${REPO_DIR:-$SCRIPT_DIR}"
+# host projects root mounted at /projects for the host opencode wrapper
+export PROJECTS_DIR="${PROJECTS_DIR:-$HOME/Projects}"
+mkdir -p "$PROJECTS_DIR"
+PROJECTS_DIR="$(cd -P "$PROJECTS_DIR" && pwd)"
 # rootless runtime dir (fallback for odd setups)
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-# Agent runs as the invoking user (option B1 + UID-a): repo files created
-# inside /workspace are owned by the same uid you use on the laptop.
+# Agent runs as the invoking user via userns_mode=keep-id (host and container
+# UID/GID map 1:1), so files in /workspace and /projects stay host-owned.
 export DEVBOX_UID="${DEVBOX_UID:-$(id -u)}"
 export DEVBOX_GID="${DEVBOX_GID:-$(id -g)}"
 # Provider API keys arrive from devbox/.env (gitignored); empty is fine —
 # opencode will fall back to `opencode auth login` for missing providers.
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 export MOONSHOT_API_KEY="${MOONSHOT_API_KEY:-}"
+if [ -z "$OPENROUTER_API_KEY" ]; then
+  warn "OPENROUTER_API_KEY empty — default model (openrouter/deepseek/deepseek-v4-pro) will fail; set it in devbox/.env or run opencode auth login inside the agent"
+fi
 
 # --- prerequisites -----------------------------------------------------------
 command -v podman >/dev/null 2>&1 || die "podman missing. Install: sudo dnf install podman"
@@ -55,21 +62,6 @@ else
   ok "subuid/subgid already present"
 fi
 
-# --- plugins (copy from host if present) -------------------------------------
-mkdir -p "$SCRIPT_DIR/devbox/plugins"
-log "staging plugins..."
-copy_plugin() {
-  local dest="$1" src="$2"
-  if [ -f "$src" ]; then
-    cp "$src" "$dest"; ok "copied $(basename "$dest")"
-  else
-    warn "skip $(basename "$dest") (source missing: $src)"
-  fi
-}
-copy_plugin "$SCRIPT_DIR/devbox/plugins/caveman.js"        "$HOME/.config/opencode/plugins/caveman/plugin.js"
-copy_plugin "$SCRIPT_DIR/devbox/plugins/caveman-config.cjs" "$HOME/.config/opencode/plugins/caveman/caveman-config.cjs"
-copy_plugin "$SCRIPT_DIR/devbox/plugins/graphify.js"       "$HOME/.config/opencode/plugins/graphify.js"
-
 # --- SELinux label pre-check (informational only; compose uses :Z) -----------
 if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" = "Enforcing" ]; then
   ok "SELinux enforcing — compose :Z labels will relabel mounts"
@@ -86,7 +78,7 @@ log "building devbox image..."
 podman build -t devbox:latest -f "$SCRIPT_DIR/devbox/Containerfile" "$SCRIPT_DIR/devbox/"
 
 log "starting devbox (agent + postgres)..."
-export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR XDG_RUNTIME_DIR \
+export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR PROJECTS_DIR XDG_RUNTIME_DIR \
        DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY
 podman-compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
 
@@ -98,7 +90,30 @@ podman exec devbox-agent mkdir -p /home/devbox/.config/opencode
 podman cp "$SCRIPT_DIR/devbox/opencode.json" devbox-agent:/home/devbox/.config/opencode/opencode.json
 ok "config installed at /home/devbox/.config/opencode/opencode.json"
 
+# Named volumes inherit the host user's ownership under keep-id; the image
+# pre-creates ~/.config, ~/.local and ~/.cache, so no root chown is needed.
+
+# Host wrapper: `opencode` on the Fedora host maps PROJECTS_DIR/<rel> -> /projects/<rel>
+# and the labpc repo -> /workspace, then execs opencode inside devbox-agent.
+WRAPPER_SRC="$SCRIPT_DIR/devbox/opencode-host.sh"
+WRAPPER_DEST="$HOME/.local/bin/opencode"
+chmod +x "$WRAPPER_SRC" 2>/dev/null || true
+mkdir -p "$HOME/.local/bin"
+if [ -e "$WRAPPER_DEST" ] && \
+   [ "$(readlink -f "$WRAPPER_DEST" 2>/dev/null || true)" != "$(readlink -f "$WRAPPER_SRC" 2>/dev/null || true)" ]; then
+  warn "$WRAPPER_DEST already exists and is not this wrapper — not overwriting"
+else
+  ln -sfn "$WRAPPER_SRC" "$WRAPPER_DEST"
+  ok "host wrapper installed: $WRAPPER_DEST -> $WRAPPER_SRC"
+fi
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) warn "$HOME/.local/bin is not on PATH — add it to use host \`opencode\`" ;;
+esac
+
 ok "devbox up."
 ok "  enter agent:   podman exec -it devbox-agent bash"
+ok "  host projects: cd $PROJECTS_DIR/<project> && opencode"
+ok "  labpc repo:    cd $REPO_DIR && opencode"
 ok "  verify pg:     podman exec devbox-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"
 ok "  then run the smoke test in devbox/README.md"

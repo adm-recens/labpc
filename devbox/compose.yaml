@@ -6,24 +6,27 @@
 # There is NO chromium service: chrome-devtools-mcp launches its own
 # Chrome-for-Testing instance (--headless) inside the agent.
 #
-# User model: the agent runs as the SAME uid/gid you invoke the setup with
-# (${DEVBOX_UID}:${DEVBOX_GID}, default $(id -u):$(id -g)). HOME is a fixed
-# /home/devbox, and the opencode data dir is a persistent named volume, so
-# auth state survives rebuilds for any user. Provider API keys come from env
-# (devbox/.env), wired via {env:...} in opencode.json.
+# User model: the agent runs as the invoking uid/gid via userns_mode keep-id
+# (${DEVBOX_UID}:${DEVBOX_GID}, default $(id -u):$(id -g)). HOME is fixed at
+# /home/devbox; host bind mounts (/workspace, /projects) and named volumes map
+# 1:1 to the invoking user so files stay writable and owned by the host user.
+#
+# Skills are baked into the image (see Containerfile); no host skill mounts.
+# Provider API keys come from env (devbox/.env), read by opencode via {env:...}.
 #
 # Path resolution: podman-compose does NOT expand `~` and resolves relative
 # host bind-mount paths against the compose file's directory. Use ${HOME} /
-# ${XDG_RUNTIME_DIR} / ${REPO_DIR} (exported by setup-laptop.sh).
+# ${XDG_RUNTIME_DIR} / ${REPO_DIR} / ${PROJECTS_DIR} (exported by setup-laptop.sh).
 services:
   agent:
     image: devbox:latest
     container_name: devbox-agent
     hostname: agent
     user: "${DEVBOX_UID}:${DEVBOX_GID}"
+    userns_mode: "keep-id"
     working_dir: /workspace
     environment:
-      HOME: /home/devbox
+      - HOME=/home/devbox
       # Postgres sidecar is reachable by service name on the compose network.
       - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@postgres:5432/${PG_DB}
       # Provider API keys (from devbox/.env, gitignored).
@@ -32,17 +35,15 @@ services:
     volumes:
       # project repo bind-mount (rw) — host project root -> /workspace
       - ${REPO_DIR:-.}:/workspace:Z
+      # host projects root (rw) — opencode runs against /projects/<project>
+      - ${PROJECTS_DIR}:/projects:Z
       # rootless podman socket so opencode can trigger builds
       - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:ro,Z
-      # skill roots (read-only) — advertise lean subset via opencode.json.
-      # superpowers is NOT mounted: its plugin auto-registers its own skills.
-      - ${HOME}/.config/opencode/skills:/skills/home:ro
-      - ${HOME}/.config/opencode/vendors/ecc/skills:/skills/ecc:ro
-      - ${HOME}/.config/opencode/vendors/ponytail/skills:/skills/ponytail:ro
-      - ${HOME}/.config/opencode/vendors/open-design/skills:/skills/open-design:ro
       # persistent opencode state (auth.json, opencode.db, cache)
       - opencodedata:/home/devbox/.local/share/opencode:Z
       - opencodeconfig:/home/devbox/.config/opencode:Z
+      # persistent tool caches (Puppeteer/Chrome-for-Testing, chrome profile)
+      - opencodecache:/home/devbox/.cache:Z
     stdin_open: true
     tty: true
     command: ["sleep", "infinity"]
@@ -70,3 +71,4 @@ volumes:
   pgdata:
   opencodedata:
   opencodeconfig:
+  opencodecache:

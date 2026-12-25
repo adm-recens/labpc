@@ -157,15 +157,10 @@ now or later. Detailed guide: `devbox/README.md`. Order:
 
 ```bash
 git clone https://github.com/adm-recens/labpc.git && cd labpc
-cp devbox/.env.example devbox/.env   # set PG_PASSWORD; optionally add provider keys
+cp devbox/.env.example devbox/.env   # set PG_PASSWORD; optionally add provider keys/PROJECTS_DIR
 vi devbox/.env
 
-# sync the skill set (laptop starts with NO skills in ~/.config/opencode).
-# On the WINDOWS workstation (git-bash/WSL), run:
-#   bash scripts/sync-skills.sh admin <laptop-ip>
-# then on the laptop:
-#   mkdir -p ~/.config/opencode && cd ~/.config/opencode
-#   tar -xzf /tmp/opencode-skills.*.tar.gz && rm /tmp/opencode-skills.*.tar.gz
+# Skills, plugins and MCP packages are baked into the image — no host skill sync.
 
 # pre-flight (from the checklist)
 sudo dnf install -y git curl
@@ -173,12 +168,17 @@ sudo -v                              # sudo works for `admin`
 getenforce                           # expect "Enforcing" (leave it)
 free -h && df -h /                   # ~12GB RAM, free disk
 
-bash setup-laptop.sh
+bash setup-laptop.sh                 # builds image, starts containers, config + host wrapper
 ```
+
+> Host usage: `cd ~/Projects/<project> && opencode` (wrapper installed at
+> `~/.local/bin/opencode`; maps `PROJECTS_DIR` → `/projects` and labpc repo →
+> `/workspace`, running opencode inside `devbox-agent`). No need to enter the
+> container manually.
 
 > **Config lives at `devbox/opencode.json`** and `setup-laptop.sh` copies it into
 > the agent's `/home/devbox/.config/opencode/` (container-only — the host opencode
-> never sees it). That is what makes plugins/skills/provider/model load.
+> never sees it).
 
 If you want to reuse the provider keys already stored on the laptop's host
 openCode (so no re-entry in the container), extract them into `.env`:
@@ -195,27 +195,30 @@ EOF
 # paste the printed lines into devbox/.env (the values never leave your terminal)
 ```
 
-smoke test (steps 1–6 in `devbox/README.md`), then inside the agent:
+smoke tests in `devbox/README.md`, then inside the agent:
 ```bash
 podman exec -it devbox-agent bash
-git config --global user.name "Your Name"
-git config --global user.email "you@example.com"
+cd /workspace
+git config user.name "Your Name"
+git config user.email "you@example.com"
 # only if you skipped the .env keys:
 # opencode auth login
 ```
 
-### Laptop recovery — the 3 known first-run risks
+### Laptop recovery — known first-run risks
 
 | # | Symptom | Fix |
 |---|---------|-----|
 | 1 | `opencode` not found after `npm i -g opencode-ai` | The npm bin may not be on PATH. Install opencode's own installer inside the agent: `curl -fsSL https://opencode.ai/install | bash`, or add `$(npm bin -g)` to PATH. Verify: `opencode --version`. |
-| 2 | `postgres-mcp` rejects `DATABASE_URL` | It may want an explicit flag. Check: `podman exec devbox-agent npx -y postgres-mcp --help`. If it needs `--connection`/`--db`, edit `devbox/opencode.json` postgres `command` accordingly, then re-run `setup-laptop.sh` to re-copy the config (no image rebuild). |
-| 3 | chrome-devtools first-run stalls | It downloads Chrome-for-Testing — needs outbound https. Confirm DNS+egress inside agent: `podman exec devbox-agent curl -I https://example.com`. Retry; the cache persists. |
+| 2 | `postgres-mcp` fails / status failed | **Resolved in repo**: package `postgres-mcp@1.0.4` reads `DB_MAIN_URL` (mapped from `DATABASE_URL`) and its npm bin lacks a shebang — image installs it under `/opt/opencode` and `devbox/opencode.json` runs `node /opt/opencode/node_modules/postgres-mcp/dist/index.js`. Verify: `podman exec devbox-agent sh -c 'DB_MAIN_URL="$DATABASE_URL" timeout 5 node /opt/opencode/node_modules/postgres-mcp/dist/index.js'` (expect `Connection to database 'main' established successfully`). |
+| 3 | chrome-devtools first run slow/stalls | First browser use downloads Chrome-for-Testing once — needs outbound https, then cached in `opencodecache` volume. Confirm egress: `podman exec devbox-agent curl -I https://example.com`. MCP packages themselves are baked (no npx download). |
+| 4 | `cwd not mounted in devbox` | Host wrapper only mounts `PROJECTS_DIR` (default `~/Projects`) and the labpc repo. Move project or set `PROJECTS_DIR` in `devbox/.env`, then re-run `setup-laptop.sh`. |
+| 5 | write denied / files owned root in `/workspace` or `/projects` | `userns_mode: "keep-id"` missing, or old non-keep-id volumes; remove old devbox volumes and re-run setup (fresh clone is clean). |
 
 Other laptop fixes:
 - `podman-compose` missing → `sudo dnf install podman-compose`.
 - subuid/subgid missing → `setup-laptop.sh` adds them; **log out/in**, then re-run.
-- Skills/plugins not discovered → confirm config is at `devbox/opencode.json` AND `setup-laptop.sh` copied it into the agent (`podman exec devbox-agent cat /home/devbox/.config/opencode/opencode.json`); then `podman exec devbox-agent opencode plugin list`.
+- Skills/plugins not discovered → they are baked in `/opt/opencode/skills` and `/opt/opencode/node_modules/superpowers`; verify config copied (`podman exec devbox-agent cat /home/devbox/.config/opencode/opencode.json`) and look for `skill path not found` in `opencode run --print-logs`. No host sync needed.
 
 ---
 

@@ -1,13 +1,13 @@
 # devbox agent image — UBI9-based, rootless-friendly, user-agnostic.
 # Everything (plugins, opencode config dir) lives under /opt/opencode or a
 # fixed HOME so the container can run as ANY uid/gid (set by compose via env).
-FROM quay.io/redhat/ubi9:latest
+FROM registry.access.redhat.com/ubi9/ubi:latest
 
 # Node.js 24 (required by @modelcontextprotocol/server-filesystem and
 # chrome-devtools-mcp).
 ENV NODE_MAJOR=24
 RUN dnf -y install \
-      git curl ca-certificates tar gzip \
+      git curl-minimal ca-certificates tar gzip \
       gcc make python3 \
       && dnf -y clean all \
       && curl -fsSL https://rpm.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
@@ -19,19 +19,37 @@ RUN npm install -g opencode-ai
 
 # A stable non-root home, shared by whatever uid runs the container.
 # compose sets HOME and runs with a matching uid/gid.
-ENV OPPORTUNITY_HOME=/home/devbox
 RUN useradd -u 1000 -m -d /home/devbox devbox 2>/dev/null || \
     useradd -m -d /home/devbox devbox || true
+ENV HOME=/home/devbox
 
-# superpowers plugin — install under /opt/opencode so its path is user-independent.
+# Pre-create opencode config/state/cache dirs with the agent's uid/gid so named
+# volume mounts and opencode (running as uid 1000) never hit root-owned parents.
+RUN mkdir -p /home/devbox/.config/opencode \
+             /home/devbox/.local/share/opencode \
+             /home/devbox/.local/state \
+             /home/devbox/.cache \
+    && chown -R 1000:1000 /home/devbox
+
+# Plugins + MCP packages baked under /opt/opencode (paths user-independent).
+# - superpowers: pinned plugin + skills, auto-registers its skills
+# - postgres-mcp: dist/index.js has no shebang → run with `node`
+# - filesystem/chrome-devtools: pinned so runtime never cold-downloads via npx
 RUN mkdir -p /opt/opencode && \
-    npm install --prefix /opt/opencode \
-      superpowers@git+https://github.com/obra/superpowers.git
+    npm install --prefix /opt/opencode --no-audit --no-fund \
+      "superpowers@git+https://github.com/obra/superpowers.git#v7.1.0" \
+      postgres-mcp@1.0.4 \
+      @modelcontextprotocol/server-filesystem@2.5.0 \
+      chrome-devtools-mcp@1.17.0
 
 # Copy local plugins (caveman + graphify) — provided via build context.
 # caveman needs BOTH caveman.js (renamed plugin.js) AND caveman-config.cjs as
 # siblings; graphify.js is a standalone single-file plugin.
 COPY plugins/ /opt/opencode/plugins/
+
+# Curated skill sets baked into the image (no host copy/sync required).
+# superpowers skills come from the npm package; these are engineering/ponytail/ui.
+COPY skills/ /opt/opencode/skills/
 
 WORKDIR /workspace
 
