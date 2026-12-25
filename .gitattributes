@@ -12,3 +12,5 @@ Containerfile text eol=lf
 *.js          text eol=lf
 devbox/skills/** text eol=lf
 .env.example   text eol=lf
+*.example      text eol=lf
+.gitignore     text eol=lf
