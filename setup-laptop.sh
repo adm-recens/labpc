@@ -20,6 +20,8 @@ fi
 PG_USER="${PG_USER:-admin}"
 PG_PASSWORD="${PG_PASSWORD:-devpass}"
 PG_DB="${PG_DB:-app_dev}"
+# Local loopback registry for dev -> testbox image push/pull workflow.
+export REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 # repo root = parent of devbox/ (and this script)
 export REPO_DIR="${REPO_DIR:-$SCRIPT_DIR}"
 # host projects root mounted at /projects for the host opencode wrapper
@@ -77,20 +79,42 @@ fi
 log "building devbox image..."
 podman build -t devbox:latest -f "$SCRIPT_DIR/devbox/Containerfile" "$SCRIPT_DIR/devbox/"
 
-log "starting devbox (agent + app-postgres)..."
+log "starting devbox (agent + app-postgres + local registry)..."
 export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR PROJECTS_DIR XDG_RUNTIME_DIR \
-       DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY
+       DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY REGISTRY_PORT
 # Remove legacy/old containers so the rename devbox-postgres -> app-postgres,
-# the shared labpc-net network and the new DATABASE_URL take effect. Named
-# volumes (pgdata, opencodedata, ...) are preserved.
+# the shared labpc-net network, registry port/env and the new DATABASE_URL
+# take effect. Named volumes (pgdata, registrydata, opencodedata, ...) are
+# preserved.
 if podman ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'devbox-postgres'; then
   log "removing legacy devbox-postgres container (renamed app-postgres; pgdata volume preserved)..."
   podman rm -f devbox-postgres >/dev/null 2>&1 || warn "could not remove legacy devbox-postgres"
 fi
-if podman ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'devbox-agent'; then
-  podman rm -f devbox-agent >/dev/null 2>&1 || warn "could not remove old devbox-agent"
-fi
+for _c in devbox-agent devbox-registry; do
+  if podman ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$_c"; then
+    podman rm -f "$_c" >/dev/null 2>&1 || warn "could not remove old $_c"
+  fi
+done
 podman-compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
+
+# --- wait for local registry -------------------------------------------------
+registry_url="http://127.0.0.1:${REGISTRY_PORT}/v2/"
+log "waiting for local registry ($registry_url)..."
+registry_ok=false
+for _ in $(seq 1 60); do
+  if curl -fsS --max-time 2 "$registry_url" >/dev/null 2>&1; then
+    registry_ok=true
+    break
+  fi
+  sleep 1
+done
+if [ "$registry_ok" = true ]; then
+  ok "local registry up: $registry_url"
+else
+  warn "local registry did not respond; recent logs:"
+  podman logs --tail 20 devbox-registry 2>&1 || true
+  die "local registry unavailable at $registry_url"
+fi
 
 # --- install opencode config into the container (NOT repo-root .opencode/, so
 # the Windows host opencode never sees it). The agent reads it from its own
@@ -126,4 +150,9 @@ ok "  enter agent:   podman exec -it devbox-agent bash"
 ok "  host projects: cd $PROJECTS_DIR/<project> && opencode"
 ok "  labpc repo:    cd $REPO_DIR && opencode"
 ok "  verify pg:     podman exec app-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"
+ok "  registry:      curl http://127.0.0.1:${REGISTRY_PORT}/v2/"
+ok "  agent remote:  podman exec devbox-agent podman-remote version"
+ok "  build+push:    cd /projects/<app> && podman-remote build -t \$LOCAL_REGISTRY/<app>:test . && podman-remote push \$LOCAL_REGISTRY/<app>:test"
+ok "  then deploy:   set APP_IMAGE=localhost:${REGISTRY_PORT}/<app>:test in testbox/.env and run bash setup-testbox.sh"
+ok "  guide:         docs/app-build-deploy-guide.md"
 ok "  then run the smoke test in devbox/README.md"

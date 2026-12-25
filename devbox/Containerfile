@@ -4,11 +4,12 @@
 FROM registry.access.redhat.com/ubi9/ubi:latest
 
 # Node.js 24 (required by @modelcontextprotocol/server-filesystem and
-# chrome-devtools-mcp).
+# chrome-devtools-mcp). podman-remote lets the agent build/push images through
+# the host rootless podman socket (context is streamed to the host podman).
 ENV NODE_MAJOR=24
 RUN dnf -y install \
       git curl-minimal ca-certificates tar gzip \
-      gcc make python3 \
+      gcc make python3 podman-remote \
       && dnf -y clean all \
       && curl -fsSL https://rpm.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
       && dnf -y install nodejs \

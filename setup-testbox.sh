@@ -38,11 +38,12 @@ TESTBOX_HEALTH_PATH="${TESTBOX_HEALTH_PATH:-/health}"
 TEST_DB_USER="${TEST_DB_USER:-app_test}"
 TEST_DB_PASSWORD="${TEST_DB_PASSWORD:-testpass}"
 TEST_DB_NAME="${TEST_DB_NAME:-app_test}"
+REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 
 export PG_USER PG_PASSWORD PG_DB \
        APP_IMAGE APP_BUILD_CONTEXT APP_DOCKERFILE APP_PORT \
        TESTBOX_HOST_PORT TESTBOX_HEALTH_PATH \
-       TEST_DB_USER TEST_DB_PASSWORD TEST_DB_NAME
+       TEST_DB_USER TEST_DB_PASSWORD TEST_DB_NAME REGISTRY_PORT
 export APP_ENV_FILE="$TESTBOX_DIR/app.env"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
@@ -65,6 +66,10 @@ if ! podman ps --format '{{.Names}}' | grep -qx 'app-postgres'; then
 fi
 podman network exists labpc-net >/dev/null 2>&1 || \
   die "shared network labpc-net missing. Run 'bash setup-laptop.sh' first."
+
+if ! curl -fsS --max-time 3 "http://127.0.0.1:${REGISTRY_PORT}/v2/" >/dev/null 2>&1; then
+  die "local registry not reachable at http://127.0.0.1:${REGISTRY_PORT}/v2/ (run 'bash setup-laptop.sh' first)."
+fi
 
 log "bootstrap starting"
 
@@ -113,6 +118,10 @@ if [ -n "$APP_BUILD_CONTEXT" ]; then
 elif [ "$APP_IMAGE" = "testbox-smoke:latest" ]; then
   log "building smoke app image $APP_IMAGE ..."
   podman build -t "$APP_IMAGE" -f "$TESTBOX_DIR/Containerfile" "$TESTBOX_DIR"
+elif [[ "$APP_IMAGE" == "localhost:${REGISTRY_PORT}/"* || "$APP_IMAGE" == "127.0.0.1:${REGISTRY_PORT}/"* ]]; then
+  log "pulling $APP_IMAGE from local registry..."
+  podman pull --tls-verify=false "$APP_IMAGE" >/dev/null
+  ok "pulled $APP_IMAGE"
 else
   podman image exists "$APP_IMAGE" >/dev/null 2>&1 || \
     die "APP_IMAGE '$APP_IMAGE' not found and APP_BUILD_CONTEXT is empty"

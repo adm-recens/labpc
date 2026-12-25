@@ -56,7 +56,7 @@ command -v podman >/dev/null 2>&1 || die "podman missing"
 podman container exists devbox-agent >/dev/null 2>&1 || \
   die "devbox-agent container not created; run: bash $REPO_DIR/setup-laptop.sh"
 
-for _c in app-postgres devbox-agent; do
+for _c in app-postgres devbox-registry devbox-agent; do
   if podman container exists "$_c" >/dev/null 2>&1 && \
      [ "$(podman inspect -f '{{.State.Running}}' "$_c" 2>/dev/null || echo false)" != "true" ]; then
     printf '[devbox] starting %s...\n' "$_c" >&2

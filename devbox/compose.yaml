@@ -1,7 +1,7 @@
-# devbox — agent + postgres sidecar over a shared podman network.
+# devbox — agent + postgres sidecar + local registry over a shared podman network.
 # Rootless podman via podman-compose.
 #
-# Networking: podman-compose puts both containers on the explicit shared
+# Networking: podman-compose puts all containers on the explicit shared
 # network `labpc-net` (testbox joins it as external), so the agent reaches
 # Postgres by SERVICE NAME (`app-postgres`), NOT 127.0.0.1.
 # There is NO chromium service: chrome-devtools-mcp launches its own
@@ -33,13 +33,16 @@ services:
       # Provider API keys (from devbox/.env, gitignored).
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
+      # podman-remote talks to the host rootless podman socket (build/push).
+      - CONTAINER_HOST=unix:///run/podman/podman.sock
+      - LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}
     volumes:
       # project repo bind-mount (rw) — host project root -> /workspace
       - ${REPO_DIR:-.}:/workspace:Z
       # host projects root (rw) — opencode runs against /projects/<project>
       - ${PROJECTS_DIR}:/projects:Z
-      # rootless podman socket so opencode can trigger builds
-      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:ro,Z
+      # rootless podman socket (rw: agent builds/pushes through host podman)
+      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:Z
       # persistent opencode state (auth.json, opencode.db, cache)
       - opencodedata:/home/devbox/.local/share/opencode:Z
       - opencodeconfig:/home/devbox/.config/opencode:Z
@@ -52,6 +55,19 @@ services:
     command: ["sleep", "infinity"]
     depends_on:
       - app-postgres
+      - registry
+
+  registry:
+    image: docker.io/library/registry:2
+    container_name: devbox-registry
+    hostname: registry
+    networks:
+      - labpc-net
+    ports:
+      # loopback only — never expose the laptop registry to the LAN
+      - "127.0.0.1:${REGISTRY_PORT:-5000}:5000"
+    volumes:
+      - registrydata:/var/lib/registry
 
   app-postgres:
     image: docker.io/library/postgres:16
@@ -78,6 +94,7 @@ networks:
 
 volumes:
   pgdata:
+  registrydata:
   opencodedata:
   opencodeconfig:
   opencodecache:
