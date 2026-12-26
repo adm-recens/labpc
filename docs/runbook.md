@@ -202,8 +202,9 @@ EOF
 > **Fresh laptop:** `~/.local/share/opencode/auth.json` usually does not exist
 > (host opencode never ran there). Run the extraction snippet on the machine
 > where opencode is authenticated (e.g. Windows workstation), or paste
-> `OPENROUTER_API_KEY` from the provider dashboard into `devbox/.env`. The
-> laptop does not need `auth.json` when `.env` has the key.
+> `OPENROUTER_API_KEY` (and optional `MOONSHOT_API_KEY`/`GEMINI_API_KEY`) from
+> the provider dashboard into `devbox/.env`. The laptop does not need
+> `auth.json` when `.env` has the key.
 
 smoke tests in `devbox/README.md`, then inside the agent:
 ```bash

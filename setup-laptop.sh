@@ -38,6 +38,7 @@ export DEVBOX_GID="${DEVBOX_GID:-$(id -g)}"
 # opencode will fall back to `opencode auth login` for missing providers.
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 export MOONSHOT_API_KEY="${MOONSHOT_API_KEY:-}"
+export GEMINI_API_KEY="${GEMINI_API_KEY:-}"
 if [ -z "$OPENROUTER_API_KEY" ]; then
   warn "OPENROUTER_API_KEY empty — default model (openrouter/deepseek/deepseek-v4-pro) will fail; set it in devbox/.env or run opencode auth login inside the agent"
 fi
@@ -91,7 +92,7 @@ podman build -t devbox:latest -f "$SCRIPT_DIR/devbox/Containerfile" "$SCRIPT_DIR
 
 log "starting devbox (agent + app-postgres + local registry)..."
 export HOME PG_USER PG_PASSWORD PG_DB REPO_DIR PROJECTS_DIR XDG_RUNTIME_DIR \
-       DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY REGISTRY_PORT
+       DEVBOX_UID DEVBOX_GID OPENROUTER_API_KEY MOONSHOT_API_KEY GEMINI_API_KEY REGISTRY_PORT
 # Remove legacy/old containers so the rename devbox-postgres -> app-postgres,
 # the shared labpc-net network, registry port/env and the new DATABASE_URL
 # take effect. Named volumes (pgdata, registrydata, opencodedata, ...) are

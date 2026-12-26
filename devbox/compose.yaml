@@ -40,6 +40,7 @@ services:
       # Provider API keys (from devbox/.env, gitignored).
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       # podman-remote talks to the host rootless podman socket (build/push).
       - CONTAINER_HOST=unix:///run/podman/podman.sock
       - LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}

@@ -119,8 +119,9 @@ Architecture (all decisions locked):
   by `setup-laptop.sh`. Maps host cwd under `PROJECTS_DIR` → `/projects/<rel>`
   and labpc repo → `/workspace/<rel>`, auto-starts stopped containers, then
   `podman exec` runs opencode in the agent (`opencode`, `opencode run ...`).
-- **Auth** = env-var provider keys (`OPENROUTER_API_KEY`/`MOONSHOT_API_KEY`) in
-  gitignored `devbox/.env`; opencode reads them automatically from env.
+- **Auth** = env-var provider keys (`OPENROUTER_API_KEY`/`MOONSHOT_API_KEY`/
+  `GEMINI_API_KEY`) in gitignored `devbox/.env`; compose forwards all three and
+  opencode reads them automatically from env.
   Model = `openrouter/deepseek/deepseek-v4-pro`.
 - **Skills** = baked into image under `/opt/opencode/skills/{engineering,
   ponytail,ui}` from vendored `devbox/skills/` (see `ATTRIBUTION.md`), plus

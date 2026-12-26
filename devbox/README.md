@@ -103,6 +103,7 @@ opencode
 podman ps                                          # devbox-agent + app-postgres + devbox-registry "Up"
 podman exec devbox-agent opencode --version         # binary on PATH?
 podman exec devbox-agent sh -c 'test -n "$OPENROUTER_API_KEY" && echo key-set || echo key-empty'
+podman exec devbox-agent sh -c 'for k in OPENROUTER_API_KEY MOONSHOT_API_KEY GEMINI_API_KEY; do eval "v=\$$k"; printf "%s=%s\n" "$k" "$([ -n "$v" ] && echo set || echo empty)"; done'
 podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepseek-v4-pro"'
 
 # local registry + agent podman-remote socket
@@ -167,9 +168,10 @@ ownership differs.
 - Config lives at **`devbox/opencode.json`** — NOT repo-root — and
   `setup-laptop.sh` copies it into the agent's `/home/devbox/.config/opencode/`
   (the persistent `opencodeconfig` volume).
-- `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` in `devbox/.env` are passed into the
-  container env; opencode reads them from the environment (no `providers` block
-  needed). Keys survive rebuilds because they come from env, not container state.
+- `OPENROUTER_API_KEY` / `MOONSHOT_API_KEY` / `GEMINI_API_KEY` in `devbox/.env`
+  are passed into the container env; opencode reads them from the environment
+  (no `providers` block needed). Keys survive rebuilds because they come from
+  env, not container state.
 - Otherwise run `opencode auth login` inside the agent; `auth.json` persists in
   the `opencodedata` named volume.
 - The agent runs as your uid/gid via `userns_mode: "keep-id"` (host and
