@@ -26,7 +26,8 @@ Three sub-projects:
 1. **HP ProDesk 600 G2 SFF server** (i5/16GB/256GB) → Proxmox VE host running
    two isolated zones (PROD web app + Postgres; LAB red/blue security practice).
 2. **Fedora laptop** (12GB, `admin` user) → dev/build workstation + containerized
-   opencode (`devbox`).
+   opencode (`devbox`) + LAN-exposed app testing mimic (`testbox`) + local
+   loopback container registry.
 3. **DNS monitoring practice** — deferred (documented as a future extension).
 
 ## Repo layout (source of truth)
@@ -92,7 +93,8 @@ Architecture (all decisions locked):
   future Gitea Actions; local registry is HTTP/loopback, prod uses TLS+token).
 - **Agent runs as invoking uid/gid via `userns_mode: "keep-id"`**
   (`DEVBOX_UID`/`DEVBOX_GID`, default `$(id -u)`), `HOME=/home/devbox`.
-  Persistent volumes: `pgdata`, `opencodedata`, `opencodeconfig`, `opencodecache`.
+  Persistent volumes: `pgdata`, `registrydata`, `opencodedata`,
+  `opencodeconfig`, `opencodecache`.
   Host bind mounts: labpc repo → `/workspace`; `${PROJECTS_DIR}` (default
   `~/Projects`) → `/projects`.
 - **Host wrapper** = `devbox/opencode-host.sh` symlinked to `~/.local/bin/opencode`
@@ -139,11 +141,13 @@ Architecture (all decisions locked):
    and `PROJECTS_DIR`, default `~/Projects`)
 3. pre-flight (`dnf install git curl`, `sudo -v`, `getenforce`=Enforcing,
    `free -h`/`df -h`)
-4. `bash setup-laptop.sh` (builds image + starts + copies config + installs
-   `~/.local/bin/opencode` wrapper)
+4. `bash setup-laptop.sh` (builds image + starts agent/app-postgres/registry +
+   copies config + installs `~/.local/bin/opencode` wrapper)
 5. verify (see README) — `opencode --version`, key-set, postgres smoke, baked
    skills/MCPs, `opencode run --print-logs "reply OK"`, host
-   `cd ~/Projects/<project> && opencode`.
+   `cd ~/Projects/<project> && opencode`; local registry
+   `curl http://127.0.0.1:5000/v2/` and
+   `podman exec devbox-agent podman-remote version`.
 6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` then
    `bash setup-testbox.sh`; LAN URL `http://<laptop-lan-ip>:8080/health`.
    Local registry verify: `curl http://127.0.0.1:5000/v2/`; agent build/push
@@ -203,15 +207,58 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
   `.env.example`). App must listen on `0.0.0.0:${APP_PORT}` and honor
   `DATABASE_URL`. Re-run `bash setup-testbox.sh` to redeploy.
 - **Bootstrap:** `setup-testbox.sh` validates devbox migration (`app-postgres` +
-  `labpc-net`), creates test role/DB via psql `\gexec`, builds image, recreates
-  `testbox-app`, opens firewalld port when active, polls `/health`, prints
-  local/LAN/devbox URLs. Requires `bash setup-laptop.sh` first.
+  `labpc-net`) and local registry `/v2/`, creates test role/DB via psql `\gexec`,
+  builds smoke/`APP_BUILD_CONTEXT` image or pulls `localhost:5000/...` registry
+  ref, recreates `testbox-app`, opens firewalld port when active, polls
+  `/health`, prints local/LAN/devbox URLs. Requires `bash setup-laptop.sh` first.
 - **Dev convention (documented only):** devbox hosts no app service; dev apps
   run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
   LAN-exposed.
 - **Out of scope (now):** Caddy/TLS/Cloudflare, Gitea/registry auth, CI runner,
   deploy helper script, systemd, dev-app compose service. Test creds
   (`testpass`), smoke app, and local HTTP loopback registry never promote.
+
+## Building a real app — quick start (next sessions)
+
+Full mental map + iteration/rollback/migrations/CI-CD mapping:
+`docs/app-build-deploy-guide.md`.
+
+1. **Create project on host** under `PROJECTS_DIR` (`~/Projects/<app>`); inside
+   `devbox-agent` it is `/projects/<app>` (bind-mounted, persists on host).
+   Project needs: `Dockerfile` (+ `.dockerignore`), listens on
+   `0.0.0.0:${PORT:-3000}`, reads `DATABASE_URL`, exposes `/health`.
+2. **Dev run (laptop-local only):** inside `devbox-agent`,
+   ```bash
+   cd /projects/<app>
+   podman-remote build -t "localhost/<app>:dev" .
+   podman-remote run --rm -p 127.0.0.1:3000:3000 --network labpc-net \
+     -e DATABASE_URL="$DATABASE_URL" localhost/<app>:dev
+   ```
+   `$DATABASE_URL` in agent points at `app-postgres:5432/app_dev`. Never
+   publish dev apps to LAN. Stop with Ctrl+C.
+3. **Build + push test artifact (agent):**
+   ```bash
+   podman-remote build -t "$LOCAL_REGISTRY/<app>:0.1.0" .
+   podman-remote push "$LOCAL_REGISTRY/<app>:0.1.0"
+   ```
+   Use immutable tags (`0.1.0`, git SHA). Host verify:
+   `curl -s http://127.0.0.1:5000/v2/_catalog`.
+4. **Deploy test (host):** set in `testbox/.env`
+   `APP_IMAGE=localhost:5000/<app>:0.1.0` and `APP_BUILD_CONTEXT=`, then
+   `bash setup-testbox.sh`; verify `curl http://127.0.0.1:8080/health` and LAN
+   `http://<laptop-lan-ip>:8080/health`. DB is `app_test` (role `app_test`);
+   app-specific env in gitignored `testbox/app.env`.
+5. **Iterate:** new tag (`0.2.0`) → push → update `APP_IMAGE` → rerun
+   `bash setup-testbox.sh`. Roll back by setting old tag. `app_test` persists;
+   migrations are the app's responsibility (entrypoint or one-off run).
+6. **Any stack allowed:** image builds happen on the Fedora host podman via
+   `podman-remote`; the app Dockerfile can use any base/runtime. Devbox baked
+   local toolchain is Node 24 + Python 3 (no pip/venv); add project deps in the
+   project dir or inside the app Dockerfile. Durable agent tools go into
+   `devbox/Containerfile` + `bash setup-laptop.sh`.
+7. **Promotion later (PROD, not wired):** push the exact tested tag to the
+   ProDesk registry (Caddy TLS + token) and pull/run in CT 103; test creds and
+   the local loopback HTTP registry never promote.
 
 ## Toolchain status
 
