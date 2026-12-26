@@ -107,7 +107,8 @@ podman exec devbox-agent sh -c 'opencode models 2>&1 | grep -i "deepseek/deepsee
 
 # local registry + agent podman-remote socket
 curl -fsS http://127.0.0.1:5000/v2/ && echo registry-ok
-podman exec devbox-agent podman-remote version
+systemctl --user status podman.socket --no-pager
+podman exec devbox-agent podman-remote info
 podman exec devbox-agent sh -c 'echo "$LOCAL_REGISTRY"'
 
 # postgres-mcp smoke test — expect "Connection to database 'main' established
@@ -308,7 +309,16 @@ re-run `bash setup-laptop.sh`.
 
 ## Notes & troubleshooting
 
-- SELinux stays **enforcing**; bind mounts carry `:Z` labels.
+- Host SELinux stays **enforcing**; non-agent containers keep default
+  confinement and bind mounts carry `:Z` labels. **`devbox-agent` runs with
+  `security_opt: label=disable`** so it can connect to the host rootless podman
+  socket (`container_t` → `user_tmp_t` socket is otherwise denied). The socket
+  mount is intentionally without `:Z` (does not relabel the host socket).
+  Tradeoff: agent already holds the writable host rootless podman socket, so
+  the effective trust boundary is the host user's rootless podman; decision
+  recorded in `AGENTS.md`. `setup-laptop.sh` enables
+  `systemctl --user enable --now podman.socket` and smoke-tests
+  `podman-remote info` from the agent.
 - Rootless podman only — no root daemon, no `docker` group.
 - First chrome-devtools browser launch downloads Chrome-for-Testing once
   (`opencodecache` volume persists it across rebuilds).
@@ -332,6 +342,7 @@ re-run `bash setup-laptop.sh`.
 | mount permission denied | no subuid/subgid | `podman info`; re-run setup (adds ranges) |
 | `podman.sock` not found | XDG_RUNTIME_DIR wrong | confirm socket at `$XDG_RUNTIME_DIR/podman/podman.sock` |
 | `podman-remote: command not found` | image not rebuilt with podman-remote | rerun `bash setup-laptop.sh` |
-| `podman-remote` cannot connect / permission denied | socket mounted `:ro` or missing `CONTAINER_HOST` | confirm compose mount `/run/podman/podman.sock:Z` + `CONTAINER_HOST=unix:///run/podman/podman.sock`; rerun setup |
+| `podman-remote` cannot connect / permission denied | socket unit inactive, socket mounted `:ro`/`:Z`, or missing `container_t` access + `label=disable` | `systemctl --user enable --now podman.socket`; confirm compose socket mount without `:Z` + `security_opt: [label=disable]` + `CONTAINER_HOST=unix:///run/podman/podman.sock`; rerun setup |
+| `podman.socket` missing / inactive | rootless socket unit not enabled | `systemctl --user enable --now podman.socket`; verify `$XDG_RUNTIME_DIR/podman/podman.sock`; rerun `bash setup-laptop.sh` |
 | push to `localhost:5000` connection refused | `devbox-registry` down | `podman ps`; `bash setup-laptop.sh`; `curl http://127.0.0.1:5000/v2/` |
 | `registrydata` lost? | volume removed | named volume persists unless explicitly removed (`podman volume ls`) |

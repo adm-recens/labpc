@@ -53,6 +53,15 @@ if ! podman info >/dev/null 2>&1; then
   die "Fix podman (see https://docs.podman.io rootless setup) then re-run."
 fi
 
+# --- ensure rootless podman API socket (bind-mounted into agent) -------------
+log "enabling rootless podman socket..."
+systemctl --user enable --now podman.socket || \
+  die "failed to enable podman.socket; run 'systemctl --user enable --now podman.socket' manually, then re-run"
+PODMAN_SOCKET="${XDG_RUNTIME_DIR}/podman/podman.sock"
+[ -S "$PODMAN_SOCKET" ] || \
+  die "rootless podman socket not found at $PODMAN_SOCKET (is systemd --user available?)"
+ok "podman socket ready: $PODMAN_SOCKET"
+
 log "bootstrap starting"
 
 # --- ensure subuid/subgid ranges exist (rootless containers) -----------------
@@ -64,9 +73,10 @@ else
   ok "subuid/subgid already present"
 fi
 
-# --- SELinux label pre-check (informational only; compose uses :Z) -----------
+# --- SELinux pre-check (host stays Enforcing; agent uses label=disable so it
+# can reach the host rootless podman socket; see compose + AGENTS decision) ---
 if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" = "Enforcing" ]; then
-  ok "SELinux enforcing — compose :Z labels will relabel mounts"
+  ok "SELinux enforcing (host) — bind mounts with :Z relabeled; devbox-agent label=disable"
 fi
 
 # --- podman-compose dependency ----------------------------------------------
@@ -116,6 +126,15 @@ else
   die "local registry unavailable at $registry_url"
 fi
 
+# --- smoke-test podman-remote from agent through host rootless socket --------
+log "smoke-testing podman-remote from devbox-agent..."
+if ! podman exec devbox-agent podman-remote info >/dev/null 2>&1; then
+  warn "podman-remote info failed; output:"
+  podman exec devbox-agent podman-remote info 2>&1 | head -20 || true
+  die "podman-remote cannot reach host rootless podman socket"
+fi
+ok "podman-remote -> host podman socket OK"
+
 # --- install opencode config into the container (NOT repo-root .opencode/, so
 # the Windows host opencode never sees it). The agent reads it from its own
 # $HOME/.config/opencode (persisted in the `opencodeconfig` volume).
@@ -151,7 +170,7 @@ ok "  host projects: cd $PROJECTS_DIR/<project> && opencode"
 ok "  labpc repo:    cd $REPO_DIR && opencode"
 ok "  verify pg:     podman exec app-postgres psql -U $PG_USER -d $PG_DB -c 'select 1'"
 ok "  registry:      curl http://127.0.0.1:${REGISTRY_PORT}/v2/"
-ok "  agent remote:  podman exec devbox-agent podman-remote version"
+ok "  agent remote:  podman exec devbox-agent podman-remote info"
 ok "  build+push:    cd /projects/<app> && podman-remote build -t \$LOCAL_REGISTRY/<app>:test . && podman-remote push \$LOCAL_REGISTRY/<app>:test"
 ok "  then deploy:   set APP_IMAGE=localhost:${REGISTRY_PORT}/<app>:test in testbox/.env and run bash setup-testbox.sh"
 ok "  guide:         docs/app-build-deploy-guide.md"

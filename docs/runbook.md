@@ -171,7 +171,8 @@ free -h && df -h /                   # ~12GB RAM, free disk
 
 bash setup-laptop.sh                 # builds image, starts agent+app-postgres+registry, config + wrapper
 curl -fsS http://127.0.0.1:5000/v2/ && echo registry-ok
-podman exec devbox-agent podman-remote version
+systemctl --user status podman.socket --no-pager
+podman exec devbox-agent podman-remote info
 ```
 
 > Host usage: `cd ~/Projects/<project> && opencode` (wrapper installed at
@@ -231,6 +232,7 @@ git config user.email "you@example.com"
 | 5 | write denied / files owned root in `/workspace` or `/projects` | `userns_mode: "keep-id"` missing, or old non-keep-id volumes; remove old devbox volumes and re-run setup (fresh clone is clean). |
 | 6 | `PermissionDenied .../opencode/log/opencode.log` (or `opencode models` blank/errors) | stale pre-keep-id `opencodedata`/config/cache volumes; remove old devbox containers + volumes and re-run `setup-laptop.sh` (wipes sessions/DB/cache; fresh clone clean). |
 | 7 | fresh laptop missing `auth.json` / `key-empty` | run key extraction on authenticated machine (Windows) or paste `OPENROUTER_API_KEY` into `devbox/.env`; model/providers need the env key, no `auth.json` required. |
+| 8 | `podman.socket` missing/inactive or `podman-remote` connection denied | `systemctl --user enable --now podman.socket`; confirm compose mounts host socket without `:Z` and `devbox-agent` has `security_opt: label=disable` (host SELinux still enforcing; tradeoff in AGENTS.md); rerun `bash setup-laptop.sh`. |
 
 Other laptop fixes:
 - `podman-compose` missing → `sudo dnf install podman-compose`.

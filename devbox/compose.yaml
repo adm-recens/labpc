@@ -25,6 +25,13 @@ services:
     hostname: agent
     user: "${DEVBOX_UID}:${DEVBOX_GID}"
     userns_mode: "keep-id"
+    # SELinux confinement disabled for the agent only: container_t cannot
+    # connectto the host rootless podman socket (user_tmp_t); the agent already
+    # holds the writable host podman socket, so the effective trust boundary is
+    # the host user's rootless podman. Host SELinux stays enforcing; other
+    # containers keep default confinement. Decision recorded in AGENTS.md.
+    security_opt:
+      - label=disable
     working_dir: /workspace
     environment:
       - HOME=/home/devbox
@@ -41,8 +48,10 @@ services:
       - ${REPO_DIR:-.}:/workspace:Z
       # host projects root (rw) — opencode runs against /projects/<project>
       - ${PROJECTS_DIR}:/projects:Z
-      # rootless podman socket (rw: agent builds/pushes through host podman)
-      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock:Z
+      # rootless podman socket (rw: agent builds/pushes through host podman).
+      # No :Z — do not relabel the host runtime socket; label=disable on the
+      # agent handles access instead.
+      - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock
       # persistent opencode state (auth.json, opencode.db, cache)
       - opencodedata:/home/devbox/.local/share/opencode:Z
       - opencodeconfig:/home/devbox/.config/opencode:Z

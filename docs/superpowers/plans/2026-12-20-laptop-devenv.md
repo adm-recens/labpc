@@ -28,7 +28,11 @@ at `devbox/opencode.json` and is copied into the agent's config volume.
 ## Global Constraints
 
 - Rootless podman only — no root daemon, no `docker` group, no host `docker.sock`.
-- SELinux stays **enforcing**; bind mounts use `:Z` labels; no permissive mode.
+- Host SELinux stays **enforcing**; non-agent containers keep default
+  confinement and bind mounts use `:Z` where applicable. Exception:
+  `devbox-agent` uses `security_opt: label=disable` to reach host rootless
+  podman socket (`container_t` → `user_tmp_t` denial); socket mount has no `:Z`;
+  tradeoff recorded in AGENTS.md. No global permissive mode.
 - Secrets live only in gitignored `devbox/.env`; committed templates only.
 - Never put `opencode.json` or `.opencode/` at repo root — it leaks into the
   Windows host opencode config. Config stays at `devbox/opencode.json` and is
@@ -79,8 +83,11 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] Load `devbox/.env`; default `PG_USER=admin`, `PG_PASSWORD=devpass`,
   `PG_DB=app_dev`, `PROJECTS_DIR=$HOME/Projects`, `XDG_RUNTIME_DIR`, keep-id
   UID/GID, provider keys.
-- [x] Validate rootless `podman info`; add subuid/subgid if missing; install
-  `podman-compose` when absent; note SELinux enforcing.
+- [x] Validate rootless `podman info`; enable rootless API socket
+  (`systemctl --user enable --now podman.socket` + assert
+  `$XDG_RUNTIME_DIR/podman/podman.sock` exists); add subuid/subgid if missing;
+  install `podman-compose` when absent; note host SELinux enforcing + agent
+  `label=disable` exception.
 - [x] Build image:
   `podman build -t devbox:latest -f devbox/Containerfile devbox/`.
 - [x] Remove legacy/old containers so config changes apply while preserving
@@ -137,8 +144,8 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] Env `DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@app-postgres:5432/${PG_DB}`;
   provider keys passed through from `devbox/.env`.
 - [x] Volumes: repo → `/workspace:Z`; `${PROJECTS_DIR}` → `/projects:Z`;
-  rootless podman socket rw → `/run/podman/podman.sock:Z`; named volumes for
-  opencode data/config/cache.
+  rootless podman socket rw → `/run/podman/podman.sock` (no `:Z`); named volumes
+  for opencode data/config/cache.
 - [x] Agent env `CONTAINER_HOST=unix:///run/podman/podman.sock`,
   `LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}`.
 - [x] Service `registry`: `docker.io/library/registry:2`, container
@@ -202,7 +209,8 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 - [x] `podman exec devbox-agent sh -c 'getent hosts app-postgres'`.
 - [x] `podman exec app-postgres psql -U admin -d app_dev -c 'select 1'`.
 - [x] `curl -fsS http://127.0.0.1:5000/v2/` and
-  `podman exec devbox-agent podman-remote version` succeed; agent builds/pushes
+  `podman exec devbox-agent podman-remote info` succeed (setup also enables
+  `podman.socket` + smoke-tests this); agent builds/pushes
   `$LOCAL_REGISTRY/<app>:<tag>` (guide: `docs/app-build-deploy-guide.md`).
 - [x] postgres-mcp smoke: `DB_MAIN_URL="$DATABASE_URL" timeout 5 node /opt/opencode/node_modules/postgres-mcp/dist/index.js`
   (expect connection established; timeout 124 expected).

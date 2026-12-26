@@ -73,6 +73,23 @@ setup-testbox.sh                 ← one-shot testbox bootstrap (shared app-post
   copies it into the container (`/home/devbox/.config/opencode/opencode.json`,
   the `opencodeconfig` volume). Container-only. Host never sees it.
 
+## Security decisions
+
+- **`devbox-agent` runs with `security_opt: label=disable` (2026-12-26).**
+  Host SELinux stays **Enforcing**; `app-postgres`, `devbox-registry`,
+  `testbox-app` keep default confinement. Reason: agent needs to reach the host
+  rootless podman socket (`$XDG_RUNTIME_DIR/podman/podman.sock`, `user_tmp_t`)
+  via `container_t`; SELinux denies `connectto`, and mounting with `:Z` does not
+  fix cross-domain access. Socket is mounted **without `:Z`** so the host socket
+  is not relabeled; `setup-laptop.sh` runs
+  `systemctl --user enable --now podman.socket` and smoke-tests
+  `podman exec devbox-agent podman-remote info`.
+  **Tradeoff:** the agent already holds a writable host rootless podman socket,
+  so the effective trust boundary is the host user's rootless podman (no root
+  daemon). `label=disable` does not expand that practical authority; it prevents
+  SELinux from blocking the socket. Compromise of the agent ≈ compromise of the
+  host `admin` user's rootless podman/container storage.
+
 ## Devbox (containerized opencode) — current state
 
 Architecture (all decisions locked):
@@ -86,7 +103,8 @@ Architecture (all decisions locked):
   testbox joins `labpc-net` as an external network. Local registry
   `devbox-registry` (`registry:2`) publishes only `127.0.0.1:${REGISTRY_PORT:-5000}`.
 - **App image workflow:** agent has `podman-remote` + writable host rootless
-  podman socket (`CONTAINER_HOST=unix:///run/podman/podman.sock`), builds/pushes
+  podman socket (`CONTAINER_HOST=unix:///run/podman/podman.sock`, socket mounted
+  without `:Z`, agent `security_opt: label=disable`), builds/pushes
   `localhost:5000/<app>:<tag>` to the local registry; host `setup-testbox.sh`
   pulls that ref and recreates `testbox-app`. Guide:
   `docs/app-build-deploy-guide.md`. CI runner/pipeline deferred (contract maps to
@@ -141,13 +159,14 @@ Architecture (all decisions locked):
    and `PROJECTS_DIR`, default `~/Projects`)
 3. pre-flight (`dnf install git curl`, `sudo -v`, `getenforce`=Enforcing,
    `free -h`/`df -h`)
-4. `bash setup-laptop.sh` (builds image + starts agent/app-postgres/registry +
-   copies config + installs `~/.local/bin/opencode` wrapper)
+4. `bash setup-laptop.sh` (enables user `podman.socket`; builds image + starts
+   agent/app-postgres/registry; copies config; installs `~/.local/bin/opencode`
+   wrapper; smoke-tests `podman-remote info`)
 5. verify (see README) — `opencode --version`, key-set, postgres smoke, baked
    skills/MCPs, `opencode run --print-logs "reply OK"`, host
    `cd ~/Projects/<project> && opencode`; local registry
-   `curl http://127.0.0.1:5000/v2/` and
-   `podman exec devbox-agent podman-remote version`.
+   `curl http://127.0.0.1:5000/v2/`, `systemctl --user status podman.socket`,
+   and `podman exec devbox-agent podman-remote info`.
 6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` then
    `bash setup-testbox.sh`; LAN URL `http://<laptop-lan-ip>:8080/health`.
    Local registry verify: `curl http://127.0.0.1:5000/v2/`; agent build/push

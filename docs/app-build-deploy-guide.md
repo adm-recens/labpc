@@ -262,8 +262,13 @@ podman-remote push "$LOCAL_REGISTRY/<app>:<tag>"
 ```
 
 - Socket: `${XDG_RUNTIME_DIR}/podman/podman.sock` (host) →
-  `/run/podman/podman.sock` (agent, writable mount).
+  `/run/podman/podman.sock` (agent, writable mount, no `:Z`). `setup-laptop.sh`
+  enables `systemctl --user enable --now podman.socket` and smoke-tests
+  `podman-remote info`.
 - `CONTAINER_HOST=unix:///run/podman/podman.sock` is set in devbox compose.
+- `devbox-agent` has `security_opt: label=disable` (host SELinux stays
+  enforcing; agent needs to connect to host rootless socket; tradeoff in
+  `AGENTS.md`).
 - Build context is streamed from `/projects/<app>` to host podman; image is
   stored in host rootless podman storage. No source files are copied to
   testbox.
@@ -333,7 +338,8 @@ Never rebuild the image for promotion — promote the exact tested tag.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `podman-remote: command not found` | devbox image not rebuilt after adding podman-remote | run `bash setup-laptop.sh` (rebuild image) |
-| `Cannot connect to Podman socket` / permission denied | socket not mounted rw or `CONTAINER_HOST` missing | confirm `devbox/compose.yaml` mount `:Z` (not `:ro`) + `CONTAINER_HOST=unix:///run/podman/podman.sock`; rerun `bash setup-laptop.sh` |
+| `podman-remote` cannot connect / permission denied | rootless socket inactive, socket relabeled `:Z`, or SELinux blocks `container_t` → `user_tmp_t` socket | `systemctl --user enable --now podman.socket`; ensure compose mounts socket **without `:Z`** and `agent` has `security_opt: [label=disable]` (recorded tradeoff in AGENTS.md); rerun `bash setup-laptop.sh` |
+| `Cannot connect to Podman socket` / permission denied | socket unit inactive or mount wrong | `systemctl --user status podman.socket --no-pager`; `ls -l $XDG_RUNTIME_DIR/podman/podman.sock`; rerun `bash setup-laptop.sh` |
 | push fails `connection refused` on `localhost:5000` | `devbox-registry` not up | `podman ps`; `bash setup-laptop.sh`; `curl http://127.0.0.1:5000/v2/` |
 | registry reachable from LAN | wrong port binding | registry must bind `127.0.0.1:5000`, never `0.0.0.0` |
 | `setup-testbox.sh` says registry unreachable | devbox not started/registry down | run `bash setup-laptop.sh`; check `podman logs devbox-registry` |
