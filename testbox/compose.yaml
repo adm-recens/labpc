@@ -13,6 +13,8 @@ services:
       - ${APP_ENV_FILE:-./app.env}
     ports:
       - "0.0.0.0:${TESTBOX_HOST_PORT:-8080}:${APP_PORT:-3000}"
+    volumes:
+      - testbox-uploads:/data/uploads
     networks:
       - labpc-net
 
@@ -20,3 +22,6 @@ networks:
   labpc-net:
     external: true
     name: labpc-net
+
+volumes:
+  testbox-uploads:
