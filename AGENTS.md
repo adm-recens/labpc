@@ -37,6 +37,8 @@ AGENTS.md                        ← this file
 docs/
   runbook.md                     ← ordered ops; Phase 7 = laptop devbox, Phase 7b = testbox
   app-build-deploy-guide.md      ← dev → local registry → testbox → future prod mental map
+  operations/data-migration.md   ← laptop→laptop backup/restore runbook (DB + uploads)
+  operations/git-push-setup.md   ← new-laptop SSH/token push + key setup
   superpowers/specs/             ← design docs (homelab + laptop-devenv + testbox)
   superpowers/plans/             ← implementation plans (devbox 2026-12-20, testbox 2026-12-26)
 devbox/                          ← the containerized opencode dev env (LAPTOP)
@@ -326,4 +328,6 @@ rollback, migrations, and CI-CD mapping: `docs/app-build-deploy-guide.md`.
 - Plenty of commits; each change committed with a conventional-commit message.
 - `.env` is gitignored; secrets NEVER committed (only `CHANGE_ME_*` placeholders).
 - `.gitattributes` forces LF for `.sh`/`.cjs`/`Containerfile`/`.yaml`/`.json`/`.md`.
-- Remote origin: `https://github.com/adm-recens/labpc.git`, branch `master`.
+- Remote origin: `git@github.com:adm-recens/labpc.git` (SSH), branch `master`.
+- New-laptop push/auth setup (SSH keys / HTTPS token): `docs/operations/git-push-setup.md`.
+  Pushes run on the host; the devbox-agent container has no key.
