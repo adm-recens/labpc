@@ -2,7 +2,7 @@
 
 - **Status:** Implemented (updated 2026-12-26 to match the current implemented devbox)
 - **Design spec:** `docs/superpowers/specs/2026-12-20-laptop-devenv-design.md` (historical; final deviations captured in this plan)
-- **Test environment plan:** `docs/superpowers/plans/2026-12-26-testbox.md` — laptop testbox/app-hosting stack (separate from devbox)
+- **Test environment plan:** `docs/superpowers/plans/2026-12-28-multi-project-testbed.md` — laptop multi-project app host (separate from devbox)
 - **Operator docs:** `devbox/README.md`, `docs/runbook.md` Phase 7
 
 > **For future agents:** this plan reflects the final shipped devbox architecture,
@@ -69,7 +69,7 @@ setup-laptop.sh                  one-shot idempotent laptop bootstrap
 ```
 
 `testbox/` and `setup-testbox.sh` are covered separately by
-`docs/superpowers/plans/2026-12-26-testbox.md`.
+`docs/superpowers/plans/2026-12-28-multi-project-testbed.md`.
 
 ---
 

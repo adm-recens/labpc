@@ -39,8 +39,8 @@ docs/
   app-build-deploy-guide.md      ← dev → local registry → testbox → future prod mental map
   operations/data-migration.md   ← laptop→laptop backup/restore runbook (DB + uploads)
   operations/git-push-setup.md   ← new-laptop SSH/token push + key setup
-  superpowers/specs/             ← design docs (homelab + laptop-devenv + testbox)
-  superpowers/plans/             ← implementation plans (devbox 2026-12-20, testbox 2026-12-26)
+  superpowers/specs/             ← design docs (homelab 2026-12-18, laptop-devenv 2026-12-20, app-store direction 2026-12-28)
+  superpowers/plans/             ← implementation plans (devbox 2026-12-20, multi-project testbed 2026-12-28)
 devbox/                          ← the containerized opencode dev env (LAPTOP)
   Containerfile                  ← UBI9 image: Node24 + podman-remote + opencode + plugins + baked MCPs/skills
   compose.yaml                   ← agent + app-postgres:16 + registry:2 on shared labpc-net

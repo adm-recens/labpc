@@ -1,9 +1,9 @@
 # Multi-Project Testbed (Compose-Native) Implementation Plan
 
-- **Status:** Planned (2026-12-28); supersedes the single-slot `testbox-app`
-  assumption in `docs/superpowers/specs/2026-12-26-testbox-design.md`
+- **Status:** Planned (2026-12-28); supersedes the removed single-slot testbox
+  design/plan (deleted 2026-12-28)
 - **Design refs:** `docs/superpowers/specs/2026-12-18-secure-homelab-design.md`
-  (security principles), `docs/superpowers/specs/2026-12-26-testbox-design.md`
+  (security principles); canonical contract `testbox/README.md`
 - **App-store direction spec:** `docs/superpowers/specs/2026-12-28-app-store-design.md`
 - **Operator docs:** `testbox/README.md`, `docs/app-build-deploy-guide.md`
 
