@@ -60,6 +60,8 @@ scripts/                         ← ProDesk build scripts (00–04, 10, 20)
 gc.sh                            ← infra GC (image prune, registry tag retention + GC)
 setup-laptop.sh                  ← one-shot laptop devbox bootstrap
 setup-testbox.sh                 ← one-shot multi-project testbed bootstrap
+export-testbox-backup.sh         ← encrypt DB+uploads bundle for off-machine backup
+  docs/operations/data-migration.md ← laptop→laptop data migration runbook
 .gitattributes                   ← LF enforcement for .sh/.cjs/Containerfile
 ```
 
