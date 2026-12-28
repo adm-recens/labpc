@@ -8,12 +8,12 @@
 # Keep-set for registry = every pinned tag in testbox/.env (<APP>_IMAGE) plus
 # GC_KEEP_TAGS. Deletion needs REGISTRY_STORAGE_DELETE_ENABLED=true on the
 # registry (devbox/compose.yaml). Never touches volumes or data.
-# See docs/superpowers/plans/2026-12-28-multi-project-testbed.md.
+# See testbox/README.md and docs/architecture.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY_VOLUME="${REGISTRY_VOLUME:-devbox_registrydata}"
-REGISTRY_IMAGE="docker.io/library/registry:2"
+REGISTRY_IMAGE="${REGISTRY_IMAGE:-docker.io/library/registry:latest}"
 REGISTRY_CFG="/etc/docker/registry/config.yml"
 
 log()  { printf '\033[36m[%s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -22,7 +22,12 @@ warn() { printf '\033[33m[WARN]\033[0m %s\n' "$*"; }
 die()  { printf '\033[31m[ERR]\033[0m %s\n' "$*" >&2; exit 1; }
 
 for f in "$SCRIPT_DIR/devbox/.env" "$SCRIPT_DIR/testbox/.env"; do
-  [ -f "$f" ] && { set -a; source "$f"; set +a; }
+  if [ -f "$f" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$f"
+    set +a
+  fi
 done
 REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 REGISTRY_URL="http://127.0.0.1:${REGISTRY_PORT}"
@@ -111,7 +116,7 @@ registry_apply() {
   local keep; keep="$(keep_tokens)"
   for repo in $repos; do
     for tag in $(curl -fsS "$REGISTRY_URL/v2/$repo/tags/list" | json_list tags); do
-      if printf '%s\n' "$keep" | grep -qx -- "$tag"; then
+      if grep -qx -- "$tag" < <(printf '%s\n' "$keep"); then
         continue
       fi
       log "retire $repo:$tag"

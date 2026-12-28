@@ -1,0 +1,4 @@
+.env
+README.md
+bin/
+skills/**/tests/

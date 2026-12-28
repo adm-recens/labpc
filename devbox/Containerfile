@@ -1,59 +1,57 @@
-# devbox agent image — UBI9-based, rootless-friendly, user-agnostic.
-# Everything (plugins, opencode config dir) lives under /opt/opencode or a
-# fixed HOME so the container can run as ANY uid/gid (set by compose via env).
-FROM registry.access.redhat.com/ubi9/ubi:latest
+# LabPC devbox agent image.
+# Rootless-friendly, user-agnostic: the runtime uid/gid are build args.
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/ubi:latest
+FROM ${BASE_IMAGE}
 
-# Node.js 24 (required by @modelcontextprotocol/server-filesystem and
-# chrome-devtools-mcp). podman-remote lets the agent build/push images through
-# the host rootless podman socket (context is streamed to the host podman).
-ENV NODE_MAJOR=24
-RUN dnf -y install \
+ARG NODE_SETUP=setup_lts.x
+ARG CACHE_BUST=0
+ARG OPENCODE_VERSION=latest
+ARG MCP_VERSION=latest
+ARG SUPERPOWERS_REF=main
+
+RUN echo "cache-bust=${CACHE_BUST}" >/dev/null \
+    && dnf -y install \
       git curl-minimal ca-certificates tar gzip \
       gcc make python3 podman-remote \
       && dnf -y clean all \
-      && curl -fsSL https://rpm.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
+      && curl -fsSL "https://rpm.nodesource.com/${NODE_SETUP}" | bash - \
       && dnf -y install nodejs \
       && node --version && npm --version
 
-# opencode CLI
-RUN npm install -g opencode-ai
+RUN npm install -g "opencode-ai@${OPENCODE_VERSION}"
 
-# A stable non-root home, shared by whatever uid runs the container.
-# compose sets HOME and runs with a matching uid/gid.
-RUN useradd -u 1000 -m -d /home/devbox devbox 2>/dev/null || \
-    useradd -m -d /home/devbox devbox || true
+# Baked plugins, MCP packages, skills, and user extras. Versions are resolved by
+# install.sh / tools/resolve-versions.sh; CACHE_BUST forces a fresh package layer
+# unless --fast is requested.
+RUN mkdir -p /opt/opencode
+RUN npm install --prefix /opt/opencode --no-audit --no-fund \
+      "superpowers@git+https://github.com/obra/superpowers.git#${SUPERPOWERS_REF}" \
+      "postgres-mcp@${MCP_VERSION}" \
+      "@modelcontextprotocol/server-filesystem@${MCP_VERSION}" \
+      "chrome-devtools-mcp@${MCP_VERSION}"
+
+COPY plugins/ /opt/opencode/plugins/
+COPY skills/ /opt/opencode/skills/
+COPY extras/ /opt/opencode/extras/
+
+ARG DEVBOX_UID=1000
+ARG DEVBOX_GID=1000
+ARG DEVBOX_VERSION=dev
 ENV HOME=/home/devbox
-
-# Pre-create opencode config/state/cache dirs with the agent's uid/gid so named
-# volume mounts and opencode (running as uid 1000) never hit root-owned parents.
+RUN getent group "${DEVBOX_GID}" >/dev/null 2>&1 || groupadd -g "${DEVBOX_GID}" devbox
+RUN getent passwd devbox >/dev/null 2>&1 || \
+    useradd -o -u "${DEVBOX_UID}" -g "${DEVBOX_GID}" -m -d /home/devbox devbox
 RUN mkdir -p /home/devbox/.config/opencode \
              /home/devbox/.local/share/opencode \
              /home/devbox/.local/state \
              /home/devbox/.cache \
-    && chown -R 1000:1000 /home/devbox
+    && chown -R "${DEVBOX_UID}:${DEVBOX_GID}" /home/devbox
 
-# Plugins + MCP packages baked under /opt/opencode (paths user-independent).
-# - superpowers: pinned plugin + skills, auto-registers its skills
-# - postgres-mcp: dist/index.js has no shebang → run with `node`
-# - filesystem/chrome-devtools: pinned so runtime never cold-downloads via npx
-RUN mkdir -p /opt/opencode && \
-    npm install --prefix /opt/opencode --no-audit --no-fund \
-      "superpowers@git+https://github.com/obra/superpowers.git#v7.1.0" \
-      postgres-mcp@1.0.4 \
-      @modelcontextprotocol/server-filesystem@2.5.0 \
-      chrome-devtools-mcp@1.17.0
-
-# Copy local plugins (caveman + graphify) — provided via build context.
-# caveman needs BOTH caveman.js (renamed plugin.js) AND caveman-config.cjs as
-# siblings; graphify.js is a standalone single-file plugin.
-COPY plugins/ /opt/opencode/plugins/
-
-# Curated skill sets baked into the image (no host copy/sync required).
-# superpowers skills come from the npm package; these are engineering/ponytail/ui.
-COPY skills/ /opt/opencode/skills/
+LABEL org.opencontainers.image.title="labpc-devbox"
+LABEL org.opencontainers.image.version="${DEVBOX_VERSION}"
+LABEL org.opencontainers.image.description="LabPC containerized opencode development environment"
 
 WORKDIR /workspace
-
 ENV PATH="/opt/opencode/node_modules/.bin:${PATH}"
 
 CMD ["sleep", "infinity"]

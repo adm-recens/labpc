@@ -27,7 +27,7 @@ const server = http.createServer(async (req, res) => {
   const path = new URL(req.url || '/', 'http://localhost').pathname;
   if (req.method === 'GET' && path === '/') {
     sendJson(res, 200, {
-      service: 'testbox-smoke',
+      service: 'testbox-sampleapp',
       status: 'ok',
       endpoints: { health: '/health' },
     });
@@ -50,7 +50,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, '0.0.0.0', () => {
-  console.log(`testbox-smoke listening on 0.0.0.0:${port}`);
+  console.log(`testbox-sampleapp listening on 0.0.0.0:${port}`);
 });
 
 function shutdown() {

@@ -1,13 +1,13 @@
 {
-  "name": "testbox-smoke",
-  "version": "1.0.0",
+  "name": "testbox-sampleapp",
+  "version": "0.1.0",
   "private": true,
-  "description": "Smoke-test app for the laptop testbox.",
+  "description": "Built-in sample app for the LabPC testbox.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "pg": "^8.13.1"
+    "pg": "latest"
   }
 }

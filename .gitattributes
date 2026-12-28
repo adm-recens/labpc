@@ -1,5 +1,4 @@
-# Force LF line endings for shell/container/config files that run on Linux.
-# Windows default (CRLF) breaks .sh/.cjs/Containerfile when committed.
+# Force LF line endings for Linux-executed files.
 *.sh          text eol=lf
 *.cjs         text eol=lf
 Containerfile text eol=lf
@@ -14,3 +13,9 @@ devbox/skills/** text eol=lf
 .env.example   text eol=lf
 *.example      text eol=lf
 .gitignore     text eol=lf
+
+# Release archives exclude historical and development-only material.
+/docs/archive/** export-ignore
+/AGENTS.md export-ignore
+/.github/** export-ignore
+/devbox/skills/**/tests/** export-ignore

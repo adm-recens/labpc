@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Shell syntax and shellcheck
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git ls-files '*.sh' ':(exclude)docs/archive/**' ':(exclude)devbox/skills/**')
+          files+=(devbox/bin/app-push)
+          for f in "${files[@]}"; do bash -n "$f"; done
+          shellcheck -S error "${files[@]}"
+      - name: Validate JSON
+        run: python3 -m json.tool devbox/opencode.json >/dev/null
+      - name: Check whitespace
+        run: git diff --check

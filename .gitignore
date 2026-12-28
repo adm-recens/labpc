@@ -1,0 +1,19 @@
+# Local runtime state and secrets.
+.env
+**/.env
+.state/
+*.log
+*.bak
+*.swp
+.DS_Store
+
+# User-provided skills/plugins (keep the directory markers).
+devbox/extras/skills/*
+!devbox/extras/skills/.gitkeep
+devbox/extras/plugins/*
+!devbox/extras/plugins/.gitkeep
+dist/
+
+# Python cache
+__pycache__/
+*.pyc

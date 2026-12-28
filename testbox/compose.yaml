@@ -1,46 +1,22 @@
-# testbox — multi-project application hosting mimic (LAPTOP, LAN-exposed apps).
-# One compose service per project: testbox-<app>. Shares the app-postgres
-# container and devbox-registry from devbox/compose.yaml over labpc-net.
-#
-# Values are supplied by setup-testbox.sh, which sources testbox/.env and
-# exports FARMERAPP_*/SMOKE_* before running podman-compose. App-specific env
-# lives in gitignored testbox/apps/<app>.env.
-#
-# No in-container healthcheck: app images may lack curl/wget; setup-testbox.sh
-# polls each app's health path from the host instead (ponytail).
+# LabPC testbox — one service per project.
+# The built-in sampleapp is the only default service. Add a project by adding a
+# compose block + <NAME>_* variables; see testbox/README.md.
 services:
-  testbox-farmerapp:
-    image: ${FARMERAPP_IMAGE}
-    container_name: testbox-farmerapp
-    hostname: testbox-farmerapp
+  testbox-sampleapp:
+    image: ${SAMPLEAPP_IMAGE:-testbox-sampleapp:latest}
+    container_name: testbox-sampleapp
+    hostname: testbox-sampleapp
     env_file:
-      - apps/farmerapp.env
+      - apps/sampleapp.env
     environment:
-      - PORT=${FARMERAPP_PORT:-3000}
-      - DATABASE_URL=postgresql://${FARMERAPP_DB_USER:-farmerapp_test}:${FARMERAPP_DB_PASSWORD:-testpass}@app-postgres:5432/${FARMERAPP_DB_NAME:-farmerapp_test}
+      - PORT=${SAMPLEAPP_PORT:-3000}
+      - DATABASE_URL=postgresql://${SAMPLEAPP_DB_USER}:${SAMPLEAPP_DB_PASSWORD}@app-postgres:5432/${SAMPLEAPP_DB_NAME}
     ports:
-      - "0.0.0.0:${FARMERAPP_HOST_PORT:-8080}:${FARMERAPP_PORT:-3000}"
+      - "0.0.0.0:${SAMPLEAPP_HOST_PORT:-8081}:${SAMPLEAPP_PORT:-3000}"
     volumes:
-      # reuse the existing testbox-uploads volume to preserve current data
-      - testbox-uploads:/data/uploads
-    mem_limit: ${FARMERAPP_MEM:-1g}
-    networks:
-      - labpc-net
-
-  testbox-smoke:
-    image: ${SMOKE_IMAGE:-testbox-smoke:latest}
-    container_name: testbox-smoke
-    hostname: testbox-smoke
-    env_file:
-      - apps/smoke.env
-    environment:
-      - PORT=${SMOKE_PORT:-3000}
-      - DATABASE_URL=postgresql://${SMOKE_DB_USER:-smoke_test}:${SMOKE_DB_PASSWORD:-testpass}@app-postgres:5432/${SMOKE_DB_NAME:-smoke_test}
-    ports:
-      - "0.0.0.0:${SMOKE_HOST_PORT:-8081}:${SMOKE_PORT:-3000}"
-    volumes:
-      - testbox-uploads-smoke:/data/uploads
-    mem_limit: ${SMOKE_MEM:-512m}
+      - testbox-uploads-sampleapp:/data/uploads
+    mem_limit: ${SAMPLEAPP_MEM:-512m}
+    restart: unless-stopped
     networks:
       - labpc-net
 
@@ -50,9 +26,6 @@ networks:
     name: labpc-net
 
 volumes:
-  # external + literal name: preserve the pre-existing testbox-uploads data
-  # volume (compose would otherwise prefix it as testbox_testbox-uploads)
-  testbox-uploads:
+  testbox-uploads-sampleapp:
     external: true
-    name: testbox-uploads
-  testbox-uploads-smoke:
+    name: testbox-uploads-sampleapp

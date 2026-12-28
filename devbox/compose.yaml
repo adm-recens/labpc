@@ -1,65 +1,30 @@
-# devbox — agent + postgres sidecar + local registry over a shared podman network.
-# Rootless podman via podman-compose.
-#
-# Networking: podman-compose puts all containers on the explicit shared
-# network `labpc-net` (testbox joins it as external), so the agent reaches
-# Postgres by SERVICE NAME (`app-postgres`), NOT 127.0.0.1.
-# There is NO chromium service: chrome-devtools-mcp launches its own
-# Chrome-for-Testing instance (--headless) inside the agent.
-#
-# User model: the agent runs as the invoking uid/gid via userns_mode keep-id
-# (${DEVBOX_UID}:${DEVBOX_GID}, default $(id -u):$(id -g)). HOME is fixed at
-# /home/devbox; host bind mounts (/workspace, /projects) and named volumes map
-# 1:1 to the invoking user so files stay writable and owned by the host user.
-#
-# Skills are baked into the image (see Containerfile); no host skill mounts.
-# Provider API keys come from env (devbox/.env), read by opencode via {env:...}.
-#
-# Path resolution: podman-compose does NOT expand `~` and resolves relative
-# host bind-mount paths against the compose file's directory. Use ${HOME} /
-# ${XDG_RUNTIME_DIR} / ${REPO_DIR} / ${PROJECTS_DIR} (exported by setup-laptop.sh).
+# LabPC devbox — agent + PostgreSQL sidecar + local registry on labpc-net.
+# Rootless Podman via podman-compose or `podman compose`.
 services:
   agent:
-    image: devbox:latest
+    image: ${DEVBOX_IMAGE:-devbox:latest}
     container_name: devbox-agent
     hostname: agent
     user: "${DEVBOX_UID}:${DEVBOX_GID}"
     userns_mode: "keep-id"
-    # SELinux confinement disabled for the agent only: container_t cannot
-    # connectto the host rootless podman socket (user_tmp_t); the agent already
-    # holds the writable host podman socket, so the effective trust boundary is
-    # the host user's rootless podman. Host SELinux stays enforcing; other
-    # containers keep default confinement. Decision recorded in AGENTS.md.
     security_opt:
       - label=disable
     working_dir: /workspace
     environment:
       - HOME=/home/devbox
-      # Postgres is reachable by service name on the shared labpc-net network.
       - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@app-postgres:5432/${PG_DB}
-      # Provider API keys (from devbox/.env, gitignored).
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      # podman-remote talks to the host rootless podman socket (build/push).
       - CONTAINER_HOST=unix:///run/podman/podman.sock
       - LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}
-      # app helpers from the labpc repo (e.g. app-push); placed LAST so a repo
-      # file can never shadow a system binary.
       - PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/devbox/bin
     volumes:
-      # project repo bind-mount (rw) — host project root -> /workspace
       - ${REPO_DIR:-.}:/workspace:Z
-      # host projects root (rw) — opencode runs against /projects/<project>
       - ${PROJECTS_DIR}:/projects:Z
-      # rootless podman socket (rw: agent builds/pushes through host podman).
-      # No :Z — do not relabel the host runtime socket; label=disable on the
-      # agent handles access instead.
       - ${XDG_RUNTIME_DIR}/podman/podman.sock:/run/podman/podman.sock
-      # persistent opencode state (auth.json, opencode.db, cache)
       - opencodedata:/home/devbox/.local/share/opencode:Z
       - opencodeconfig:/home/devbox/.config/opencode:Z
-      # persistent tool caches (Puppeteer/Chrome-for-Testing, chrome profile)
       - opencodecache:/home/devbox/.cache:Z
     networks:
       - labpc-net
@@ -71,28 +36,25 @@ services:
       - registry
 
   registry:
-    image: docker.io/library/registry:2
+    image: ${REGISTRY_IMAGE:-docker.io/library/registry:latest}
     container_name: devbox-registry
     hostname: registry
     environment:
-      # allow gc.sh to retire tags (offline GC reclaims the blobs afterward)
       - REGISTRY_STORAGE_DELETE_ENABLED=true
     networks:
       - labpc-net
     ports:
-      # loopback only — never expose the laptop registry to the LAN
       - "127.0.0.1:${REGISTRY_PORT:-5000}:5000"
     volumes:
       - registrydata:/var/lib/registry
 
   app-postgres:
-    image: docker.io/library/postgres:16
+    image: ${PG_IMAGE:-docker.io/library/postgres:latest}
     container_name: app-postgres
     hostname: app-postgres
     networks:
       - labpc-net
     volumes:
-      # persist dev DB across container restarts (destroyed only on `down -v`)
       - pgdata:/var/lib/postgresql/data
     environment:
       - POSTGRES_USER=${PG_USER}

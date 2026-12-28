@@ -37,7 +37,9 @@ ref="${LOCAL_REGISTRY}/${app}:${tag}"
 [ -f Dockerfile ] || warn "no Dockerfile in $PWD (build may fail)"
 
 log "building $ref"
-podman-remote build -t "$ref" .
+BUILD_ARGS=(build --pull=always)
+if [ "${APP_NO_CACHE:-0}" = "1" ]; then BUILD_ARGS+=(--no-cache); fi
+podman-remote "${BUILD_ARGS[@]}" -t "$ref" .
 log "pushing $ref"
 podman-remote push "$ref"
 
