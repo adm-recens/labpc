@@ -48,16 +48,17 @@ devbox/                          ← the containerized opencode dev env (LAPTOP)
   plugins/{caveman.js,caveman-config.cjs,graphify.js}
   skills/                        ← baked curated skills (engineering, ponytail, ui) + licenses
   README.md                      ← fresh-run + verify + host projects + rebuild + troubleshooting
-testbox/                         ← laptop app-hosting mimic (LAPTOP, LAN-exposed app only)
-  compose.yaml                   ← testbox-app on shared labpc-net; 8080→3000; env contract
-  Containerfile                  ← Node24 Alpine smoke app image (swap via APP_IMAGE/APP_BUILD_CONTEXT)
-  app/{package.json,server.js}   ← GET / + DB-backed GET /health
-  .env.example                   ← app image/ports + dedicated app_test DB creds
-  app.env.example                ← app-specific env (gitignored app.env)
-  README.md                      ← fresh-run + verify + app swap + dev convention + ops
+testbox/                         ← laptop multi-project app host (LAPTOP, LAN-exposed)
+  compose.yaml                   ← one testbox-<app> service per project; shared labpc-net
+  Containerfile                  ← Node24 Alpine smoke app image (built by setup)
+  app/{package.json,server.js}   ← smoke GET / + DB-backed GET /health
+  .env.example                   ← TESTBOX_PROJECTS + per-project vars (copy → .env)
+  apps/.env.example              ← per-app runtime env (copy → apps/<app>.env, gitignored)
+  README.md                      ← multi-project run/verify/add/rollback/security/GC
 scripts/                         ← ProDesk build scripts (00–04, 10, 20)
+gc.sh                            ← infra GC (image prune, registry tag retention + GC)
 setup-laptop.sh                  ← one-shot laptop devbox bootstrap
-setup-testbox.sh                 ← one-shot testbox bootstrap (shared app-postgres)
+setup-testbox.sh                 ← one-shot multi-project testbed bootstrap
 .gitattributes                   ← LF enforcement for .sh/.cjs/Containerfile
 ```
 
@@ -77,7 +78,7 @@ setup-testbox.sh                 ← one-shot testbox bootstrap (shared app-post
 
 - **`devbox-agent` runs with `security_opt: label=disable` (2026-12-26).**
   Host SELinux stays **Enforcing**; `app-postgres`, `devbox-registry`,
-  `testbox-app` keep default confinement. Reason: agent needs to reach the host
+  `testbox-<app>` keep default confinement. Reason: agent needs to reach the host
   rootless podman socket (`$XDG_RUNTIME_DIR/podman/podman.sock`, `user_tmp_t`)
   via `container_t`; SELinux denies `connectto`, and mounting with `:Z` does not
   fix cross-domain access. Socket is mounted **without `:Z`** so the host socket
@@ -106,7 +107,7 @@ Architecture (all decisions locked):
   podman socket (`CONTAINER_HOST=unix:///run/podman/podman.sock`, socket mounted
   without `:Z`, agent `security_opt: label=disable`), builds/pushes
   `localhost:5000/<app>:<tag>` to the local registry; host `setup-testbox.sh`
-  pulls that ref and recreates `testbox-app`. Guide:
+  pulls that ref and recreates `testbox-<app>`. Guide:
   `docs/app-build-deploy-guide.md`. CI runner/pipeline deferred (contract maps to
   future Gitea Actions; local registry is HTTP/loopback, prod uses TLS+token).
 - **Agent runs as invoking uid/gid via `userns_mode: "keep-id"`**
@@ -168,11 +169,15 @@ Architecture (all decisions locked):
    `cd ~/Projects/<project> && opencode`; local registry
    `curl http://127.0.0.1:5000/v2/`, `systemctl --user status podman.socket`,
    and `podman exec devbox-agent podman-remote info`.
-6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` then
-   `bash setup-testbox.sh`; LAN URL `http://<laptop-lan-ip>:8080/health`.
-   Local registry verify: `curl http://127.0.0.1:5000/v2/`; agent build/push
-   `podman-remote build/push "$LOCAL_REGISTRY/<app>:<tag>"`; host deploy pulls
-   `APP_IMAGE=localhost:5000/<app>:<tag>` (see `docs/app-build-deploy-guide.md`).
+6. testbox (optional, app testing): `cp testbox/.env.example testbox/.env` (set
+   `TESTBOX_PROJECTS` + per-project vars), then `bash setup-testbox.sh`;
+   LAN URL `http://<laptop-lan-ip>:<host-port><health>` (e.g. farmerapp
+   `:8080/healthz`, smoke `:8081/health`). Each project is one `testbox-<app>`
+   container with its own DB/role. Local registry verify:
+   `curl http://127.0.0.1:5000/v2/`; agent build/push
+   `podman-remote build/push "$LOCAL_REGISTRY/<app>:<tag>"`; host deploy sets
+   `<NAME>_IMAGE=localhost:5000/<app>:<tag>` in `testbox/.env`
+   (see `docs/app-build-deploy-guide.md`).
 Fresh clone + clean-volume rebuild was validated end to end with keep-id, baked
 skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once).
 
@@ -203,39 +208,39 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
    volumes; remove old devbox volumes and rerun `setup-laptop.sh` (wipes
    sessions/DB/cache).
 
-## Testbox (laptop app-hosting mimic) — current state
+## Testbox (laptop multi-project app host) — current state
 
-- **Purpose:** pre-production app testing on the laptop; mimics PROD app
-  runtime with loose controls. Only `testbox-app` is LAN-exposed.
-- **Compose:** `testbox/compose.yaml` — single `testbox-app` service on external
-  `labpc-net`, published `0.0.0.0:${TESTBOX_HOST_PORT:-8080}` → container
-  `${APP_PORT:-3000}`, env `DATABASE_URL` →
-  `postgresql://app_test:***@app-postgres:5432/app_test`.
-- **Image source:** default builds smoke app; `APP_IMAGE=localhost:5000/<app>:<tag>`
-  with empty `APP_BUILD_CONTEXT` pulls from `devbox-registry`
-  (`--tls-verify=false`, loopback only); host-side `APP_BUILD_CONTEXT` and
-  local prebuilt refs remain supported. Immutable tags for test/rollback; same
-  tag is future promotion artifact (prod registry uses TLS/token).
-- **Shared DB:** reuses `app-postgres`; dedicated role `app_test` + DB
-  `app_test` created idempotently by `setup-testbox.sh`; dev `app_dev` untouched.
-- **Smoke app:** `testbox/app/` Node 24 Alpine; `GET /` info, `GET /health`
-  queries Postgres (`200 ok` / `503 degraded`). Proves build, env, LAN, DB.
-- **App contract:** `testbox/.env` — `APP_IMAGE` (default
-  `testbox-smoke:latest`), optional `APP_BUILD_CONTEXT`/`APP_DOCKERFILE` to
-  rebuild a real app, `APP_PORT`, `TESTBOX_HOST_PORT`, `TESTBOX_HEALTH_PATH`,
-  `TEST_DB_*`. App-specific env in gitignored `testbox/app.env` (copied from
-  `.env.example`). App must listen on `0.0.0.0:${APP_PORT}` and honor
-  `DATABASE_URL`. Re-run `bash setup-testbox.sh` to redeploy.
-- **Bootstrap:** `setup-testbox.sh` validates devbox migration (`app-postgres` +
-  `labpc-net`) and local registry `/v2/`, creates test role/DB via psql `\gexec`,
-  builds smoke/`APP_BUILD_CONTEXT` image or pulls `localhost:5000/...` registry
-  ref, recreates `testbox-app`, opens firewalld port when active, polls
-  `/health`, prints local/LAN/devbox URLs. Requires `bash setup-laptop.sh` first.
+- **Purpose:** pre-production app testing on the laptop; each project runs in
+  its own container, sharing `app-postgres` + `devbox-registry` + `labpc-net`.
+  Only `testbox-<app>` containers are LAN-exposed.
+- **Compose:** `testbox/compose.yaml` — one service `testbox-<app>` per project
+  on external `labpc-net`, published `0.0.0.0:${<APP>_HOST_PORT}` → container
+  `${<APP>_PORT}`; env `DATABASE_URL` → per-project DB+role on `app-postgres`.
+- **Image source:** `podman-compose` uses the exported `<APP>_IMAGE`; registry
+  refs pulled with `--tls-verify=false` (loopback only); host-side
+  `<APP>_BUILD_CONTEXT`/`_DOCKERFILE` rebuilds; `testbox-smoke:latest` builds the
+  smoke app. Immutable tags; same tag is the promotion artifact.
+- **Shared DB, isolated roles:** `app-postgres`; `setup-testbox.sh` creates each
+  project's DB + owning least-privilege role idempotently. `farmerapp` retains
+  the existing `app_test` DB (no data loss); new projects use `<app>_test`.
+  Smoke uses `smoke_test`. Dev `app_dev` untouched.
+- **Security:** per-project container/DB/role; only app ports LAN-open; registry
+  loopback; DB never published; secrets only in gitignored `testbox/.env` +
+  `testbox/apps/<app>.env` (chmod 600); SELinux Enforcing; per-service
+  `mem_limit`; default-deny firewall.
+- **Bootstrap:** `setup-testbox.sh [--project <name>]` validates devbox
+  (`app-postgres` + `labpc-net`) + registry `/v2/`, creates DB/role, resolves
+  image, recreates `testbox-<app>`, opens firewalld port, polls health.
+- **GC:** `gc.sh report|images|registry [--apply]` — image prune (`-a` keeps
+  running containers) + per-repo registry tag retention (keep every pinned
+  `<APP>_IMAGE` tag + `GC_KEEP_TAGS`) + offline registry GC. Registry tag delete
+  needs `REGISTRY_STORAGE_DELETE_ENABLED=true` (devbox compose).
 - **Dev convention (documented only):** devbox hosts no app service; dev apps
   run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
   LAN-exposed.
 - **Out of scope (now):** Caddy/TLS/Cloudflare, Gitea/registry auth, CI runner,
-  deploy helper script, systemd, dev-app compose service. Test creds
+  systemd, dev-app compose service, PROD app-store (direction only:
+  `docs/superpowers/specs/2026-12-28-app-store-design.md`). Test creds
   (`testpass`), smoke app, and local HTTP loopback registry never promote.
 
 ## Building a real app — quick start
@@ -265,14 +270,15 @@ rollback, migrations, and CI-CD mapping: `docs/app-build-deploy-guide.md`.
    ```
    Use immutable tags (`0.1.0`, git SHA). Host verify:
    `curl -s http://127.0.0.1:5000/v2/_catalog`.
-4. **Deploy test (host):** set in `testbox/.env`
-   `APP_IMAGE=localhost:5000/<app>:0.1.0` and `APP_BUILD_CONTEXT=`, then
-   `bash setup-testbox.sh`; verify `curl http://127.0.0.1:8080/health` and LAN
-   `http://<laptop-lan-ip>:8080/health`. DB is `app_test` (role `app_test`);
-   app-specific env in gitignored `testbox/app.env`.
-5. **Iterate:** new tag (`0.2.0`) → push → update `APP_IMAGE` → rerun
-   `bash setup-testbox.sh`. Roll back by setting old tag. `app_test` persists;
-   migrations are the app's responsibility (entrypoint or one-off run).
+4. **Deploy test (host):** add a `testbox-<app>` compose service + `<APP>_*`
+   vars in `testbox/.env` (`<APP>_IMAGE=localhost:5000/<app>:0.1.0`, unique
+   `<APP>_HOST_PORT`, `<APP>_DB_*`), put app env in gitignored
+   `testbox/apps/<app>.env`, add the name to `TESTBOX_PROJECTS`, then
+   `bash setup-testbox.sh --project <app>`; verify
+   `curl http://127.0.0.1:<host-port><health>` and LAN.
+5. **Iterate:** new tag (`0.2.0`) → push → update `<APP>_IMAGE` → rerun
+   `bash setup-testbox.sh --project <app>`. Roll back by setting the old tag.
+   Per-project DB persists; migrations are the app's responsibility.
 6. **Any stack allowed:** image builds happen on the Fedora host podman via
    `podman-remote`; the app Dockerfile can use any base/runtime. Devbox baked
    local toolchain is Node 24 + Python 3 (no pip/venv); add project deps in the

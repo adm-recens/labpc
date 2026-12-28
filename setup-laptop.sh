@@ -173,6 +173,6 @@ ok "  verify pg:     podman exec app-postgres psql -U $PG_USER -d $PG_DB -c 'sel
 ok "  registry:      curl http://127.0.0.1:${REGISTRY_PORT}/v2/"
 ok "  agent remote:  podman exec devbox-agent podman-remote info"
 ok "  build+push:    cd /projects/<app> && podman-remote build -t \$LOCAL_REGISTRY/<app>:test . && podman-remote push \$LOCAL_REGISTRY/<app>:test"
-ok "  then deploy:   set APP_IMAGE=localhost:${REGISTRY_PORT}/<app>:test in testbox/.env and run bash setup-testbox.sh"
+ok "  then deploy:   set <NAME>_IMAGE=localhost:${REGISTRY_PORT}/<app>:test in testbox/.env (add TESTBOX_PROJECTS) and run bash setup-testbox.sh --project <name>"
 ok "  guide:         docs/app-build-deploy-guide.md"
 ok "  then run the smoke test in devbox/README.md"

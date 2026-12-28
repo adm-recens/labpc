@@ -1,51 +1,53 @@
 #!/usr/bin/env bash
-# setup-testbox.sh — one-shot bootstrap for the Fedora laptop testbox.
-# Idempotent. Reuses app-postgres (devbox) on the shared labpc-net network.
-# Docs: testbox/README.md
+# setup-testbox.sh — idempotent multi-project testbed bootstrap (Fedora host).
+# One compose service per project (testbox-<app>) on the shared app-postgres +
+# devbox-registry + labpc-net. See testbox/README.md and
+# docs/superpowers/plans/2026-12-28-multi-project-testbed.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTBOX_DIR="$SCRIPT_DIR/testbox"
+COMPOSE_FILE="$TESTBOX_DIR/compose.yaml"
+
 log()  { printf '\033[36m[%s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
 ok()   { printf '\033[32m[OK]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[WARN]\033[0m %s\n' "$*"; }
 die()  { printf '\033[31m[ERR]\033[0m %s\n' "$*" >&2; exit 1; }
 
-# --- load env (devbox DB creds + testbox config) -----------------------------
-if [ -f "$SCRIPT_DIR/devbox/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$SCRIPT_DIR/devbox/.env"
-  set +a
-fi
-if [ -f "$TESTBOX_DIR/.env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$TESTBOX_DIR/.env"
-  set +a
-fi
+usage() {
+  cat <<'EOF'
+Usage: setup-testbox.sh [--project <name>]
 
+Bootstraps enabled testbox projects (one container each) from testbox/.env.
+Without --project, all TESTBOX_PROJECTS are deployed. Re-run to redeploy.
+EOF
+}
+
+TARGET=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --project) TARGET="${2:-}"; [ -n "$TARGET" ] || die "--project needs a name"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+# --- load env (devbox DB creds + testbox per-project config) ------------------
+for f in "$SCRIPT_DIR/devbox/.env" "$TESTBOX_DIR/.env"; do
+  if [ -f "$f" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$f"
+    set +a
+  fi
+done
+
+PROJECTS="${TESTBOX_PROJECTS:-}"
+[ -n "$PROJECTS" ] || die "TESTBOX_PROJECTS is empty (set it in testbox/.env)"
+REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 PG_USER="${PG_USER:-admin}"
 PG_PASSWORD="${PG_PASSWORD:-devpass}"
 PG_DB="${PG_DB:-app_dev}"
-
-APP_IMAGE="${APP_IMAGE:-testbox-smoke:latest}"
-APP_BUILD_CONTEXT="${APP_BUILD_CONTEXT:-}"
-APP_DOCKERFILE="${APP_DOCKERFILE:-Dockerfile}"
-APP_PORT="${APP_PORT:-3000}"
-TESTBOX_HOST_PORT="${TESTBOX_HOST_PORT:-8080}"
-TESTBOX_HEALTH_PATH="${TESTBOX_HEALTH_PATH:-/health}"
-TEST_DB_USER="${TEST_DB_USER:-app_test}"
-TEST_DB_PASSWORD="${TEST_DB_PASSWORD:-testpass}"
-TEST_DB_NAME="${TEST_DB_NAME:-app_test}"
-REGISTRY_PORT="${REGISTRY_PORT:-5000}"
-
-export PG_USER PG_PASSWORD PG_DB \
-       APP_IMAGE APP_BUILD_CONTEXT APP_DOCKERFILE APP_PORT \
-       TESTBOX_HOST_PORT TESTBOX_HEALTH_PATH \
-       TEST_DB_USER TEST_DB_PASSWORD TEST_DB_NAME REGISTRY_PORT
-export APP_ENV_FILE="$TESTBOX_DIR/app.env"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 # --- validations -------------------------------------------------------------
 for c in podman podman-compose curl; do
@@ -53,30 +55,60 @@ for c in podman podman-compose curl; do
 done
 podman info >/dev/null 2>&1 || die "rootless podman not functional"
 
-[[ "$TEST_DB_USER" =~ ^[a-z_][a-z0-9_]*$ ]] || die "invalid TEST_DB_USER (use lowercase SQL identifier)"
-[[ "$TEST_DB_NAME" =~ ^[a-z_][a-z0-9_]*$ ]] || die "invalid TEST_DB_NAME (use lowercase SQL identifier)"
-[[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be a number"
-[[ "$TESTBOX_HOST_PORT" =~ ^[0-9]+$ ]] || die "TESTBOX_HOST_PORT must be a number"
-
 if ! podman ps --format '{{.Names}}' | grep -qx 'app-postgres'; then
   if podman ps -a --format '{{.Names}}' | grep -qx 'devbox-postgres'; then
-    die "legacy devbox-postgres still exists. Run 'bash setup-laptop.sh' first (renames app-postgres + labpc-net)."
+    die "legacy devbox-postgres still exists. Run 'bash setup-laptop.sh' first."
   fi
   die "app-postgres is not running. Run 'bash setup-laptop.sh' first."
 fi
 podman network exists labpc-net >/dev/null 2>&1 || \
   die "shared network labpc-net missing. Run 'bash setup-laptop.sh' first."
-
-if ! curl -fsS --max-time 3 "http://127.0.0.1:${REGISTRY_PORT}/v2/" >/dev/null 2>&1; then
+curl -fsS --max-time 3 "http://127.0.0.1:${REGISTRY_PORT}/v2/" >/dev/null 2>&1 || \
   die "local registry not reachable at http://127.0.0.1:${REGISTRY_PORT}/v2/ (run 'bash setup-laptop.sh' first)."
+
+# --- migration safety --------------------------------------------------------
+# External literal volume: reuse existing uploads data (compose would prefix it).
+if ! podman volume exists testbox-uploads >/dev/null 2>&1; then
+  log "creating external volume testbox-uploads"
+  podman volume create testbox-uploads >/dev/null
+fi
+if podman rm -f testbox-app >/dev/null 2>&1; then
+  warn "removed legacy testbox-app container (superseded by testbox-<app>)"
 fi
 
-log "bootstrap starting"
+upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+getv()  { printf '%s' "${!1:-}"; }
 
-# --- ensure dedicated test role + database on app-postgres -------------------
-log "ensuring test role/db on app-postgres..."
-podman exec -i app-postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 \
-  -v tuser="$TEST_DB_USER" -v tpass="$TEST_DB_PASSWORD" -v tdb="$TEST_DB_NAME" <<'SQL'
+# --- select projects ---------------------------------------------------------
+selected=()
+for p in $PROJECTS; do
+  if [ -z "$TARGET" ] || [ "$p" = "$TARGET" ]; then
+    selected+=("$p")
+  fi
+done
+[ "${#selected[@]}" -gt 0 ] || die "project '$TARGET' not in TESTBOX_PROJECTS ($PROJECTS)"
+
+# reject duplicate host ports across all projects
+declare -A seen_port=()
+for p in $PROJECTS; do
+  hp="$(getv "$(upper "$p")_HOST_PORT")"
+  [ -n "$hp" ] || continue
+  [ -n "${seen_port[$hp]:-}" ] && die "duplicate host port $hp ($p / ${seen_port[$hp]})"
+  seen_port[$hp]="$p"
+done
+
+app_env_file() { # $1=project
+  local f="$TESTBOX_DIR/apps/$1.env"
+  if [ ! -f "$f" ]; then
+    cp "$TESTBOX_DIR/apps/.env.example" "$f"
+    chmod 600 "$f" 2>/dev/null || true
+    ok "created $f from apps/.env.example"
+  fi
+}
+
+ensure_db() { # $1=dbname $2=dbuser $3=dbpass
+  podman exec -i app-postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 \
+    -v tuser="$2" -v tpass="$3" -v tdb="$1" <<'SQL'
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'tuser', :'tpass')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'tuser')
 \gexec
@@ -88,92 +120,98 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'tdb')
 SELECT format('ALTER DATABASE %I OWNER TO %I', :'tdb', :'tuser')
 \gexec
 SQL
-ok "test DB ready: $TEST_DB_NAME (role $TEST_DB_USER)"
-
-# --- app env file ------------------------------------------------------------
-if [ ! -f "$APP_ENV_FILE" ]; then
-  cp "$TESTBOX_DIR/app.env.example" "$APP_ENV_FILE"
-  chmod 600 "$APP_ENV_FILE" 2>/dev/null || true
-  ok "created $APP_ENV_FILE from example"
-fi
-
-# --- resolve app image -------------------------------------------------------
-resolve_path() {
-  case "$1" in
-    /*) printf '%s' "$1" ;;
-    *)  printf '%s' "$TESTBOX_DIR/$1" ;;
-  esac
 }
 
-if [ -n "$APP_BUILD_CONTEXT" ]; then
-  ctx="$(resolve_path "$APP_BUILD_CONTEXT")"
-  [ -d "$ctx" ] || die "APP_BUILD_CONTEXT not found: $ctx"
-  case "$APP_DOCKERFILE" in
-    /*) df="$APP_DOCKERFILE" ;;
-    *)  df="$ctx/$APP_DOCKERFILE" ;;
-  esac
-  [ -f "$df" ] || die "APP_DOCKERFILE not found: $df"
-  log "building app image $APP_IMAGE from $ctx ..."
-  podman build -t "$APP_IMAGE" -f "$df" "$ctx"
-elif [ "$APP_IMAGE" = "testbox-smoke:latest" ]; then
-  log "building smoke app image $APP_IMAGE ..."
-  podman build -t "$APP_IMAGE" -f "$TESTBOX_DIR/Containerfile" "$TESTBOX_DIR"
-elif [[ "$APP_IMAGE" == "localhost:${REGISTRY_PORT}/"* || "$APP_IMAGE" == "127.0.0.1:${REGISTRY_PORT}/"* ]]; then
-  log "pulling $APP_IMAGE from local registry..."
-  podman pull --tls-verify=false "$APP_IMAGE" >/dev/null
-  ok "pulled $APP_IMAGE"
-else
-  podman image exists "$APP_IMAGE" >/dev/null 2>&1 || \
-    die "APP_IMAGE '$APP_IMAGE' not found and APP_BUILD_CONTEXT is empty"
-  ok "using prebuilt app image $APP_IMAGE"
-fi
-
-# --- start testbox-app -------------------------------------------------------
-log "starting testbox-app..."
-podman rm -f testbox-app >/dev/null 2>&1 || true
-podman-compose -f "$TESTBOX_DIR/compose.yaml" up -d
-
-# --- firewalld: open LAN port -------------------------------------------------
-port="${TESTBOX_HOST_PORT}/tcp"
-if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-  if firewall-cmd --query-port="$port" >/dev/null 2>&1; then
-    ok "firewalld already allows $port"
+resolve_image() { # $1=prefix $2=image
+  local pre="$1" img="$2" ctx df
+  if [ "$img" = "testbox-smoke:latest" ]; then
+    if ! podman image exists "$img" >/dev/null 2>&1; then
+      log "building smoke image $img ..."
+      podman build -t "$img" -f "$TESTBOX_DIR/Containerfile" "$TESTBOX_DIR"
+    fi
+    return 0
+  fi
+  ctx="$(getv "${pre}_BUILD_CONTEXT")"
+  if [ -n "$ctx" ]; then
+    df="$(getv "${pre}_DOCKERFILE")"; df="${df:-Dockerfile}"
+    [ -f "$ctx/$df" ] || die "Dockerfile not found: $ctx/$df"
+    log "building $img from $ctx ..."
+    podman build -t "$img" -f "$ctx/$df" "$ctx"
+  elif [[ "$img" == "localhost:${REGISTRY_PORT}/"* || "$img" == "127.0.0.1:${REGISTRY_PORT}/"* ]]; then
+    log "pulling $img from local registry ..."
+    podman pull --tls-verify=false "$img" >/dev/null
   else
-    log "opening $port in firewalld (sudo)..."
-    if sudo firewall-cmd --permanent --add-port="$port" >/dev/null && \
-       sudo firewall-cmd --reload >/dev/null; then
+    podman image exists "$img" >/dev/null 2>&1 || \
+      die "image '$img' not found and no build context (${pre}_BUILD_CONTEXT empty)"
+  fi
+}
+
+open_port() { # $1=hostport
+  local port="$1/tcp"
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    if firewall-cmd --query-port="$port" >/dev/null 2>&1; then
+      ok "firewalld already allows $port"
+    elif sudo firewall-cmd --permanent --add-port="$port" >/dev/null && sudo firewall-cmd --reload >/dev/null; then
       ok "firewalld opened $port"
     else
       warn "could not open $port; run: sudo firewall-cmd --permanent --add-port=$port && sudo firewall-cmd --reload"
     fi
   fi
-else
-  warn "firewalld not active; ensure host firewall allows $port if needed"
-fi
+}
 
-# --- health wait -------------------------------------------------------------
-health_url="http://127.0.0.1:${TESTBOX_HOST_PORT}${TESTBOX_HEALTH_PATH}"
-log "waiting for $health_url ..."
-healthy=false
-for _ in $(seq 1 30); do
-  if curl -fsS --max-time 3 "$health_url" >/dev/null 2>&1; then
-    healthy=true
-    break
-  fi
-  sleep 1
+wait_health() { # $1=hostport $2=healthpath $3=service
+  local url="http://127.0.0.1:${1}${2}"
+  log "waiting for $url ..."
+  for _ in $(seq 1 30); do
+    curl -fsS --max-time 3 "$url" >/dev/null 2>&1 && { ok "$3 healthy"; return 0; }
+    sleep 1
+  done
+  podman logs --tail 30 "$3" 2>&1 || true
+  die "$3 did not become healthy at $url"
+}
+
+deploy_project() { # $1=project
+  local p="$1" pre img port hp health dbn dbu dbp
+  pre="$(upper "$p")"
+  img="$(getv "${pre}_IMAGE")"
+  port="$(getv "${pre}_PORT")";  port="${port:-3000}"
+  hp="$(getv "${pre}_HOST_PORT")"
+  health="$(getv "${pre}_HEALTH_PATH")"; health="${health:-/health}"
+  dbn="$(getv "${pre}_DB_NAME")"
+  dbu="$(getv "${pre}_DB_USER")"
+  dbp="$(getv "${pre}_DB_PASSWORD")"
+
+  [ -n "$img" ] || die "${pre}_IMAGE empty in testbox/.env"
+  [ -n "$hp" ]  || die "${pre}_HOST_PORT empty in testbox/.env"
+  [[ "$port" =~ ^[0-9]+$ ]] || die "${pre}_PORT must be numeric"
+  [[ "$hp" =~ ^[0-9]+$ ]]   || die "${pre}_HOST_PORT must be numeric"
+  [ "$hp" != "$REGISTRY_PORT" ] || die "${pre}_HOST_PORT collides with registry port"
+  [[ "$dbn" =~ ^[a-z_][a-z0-9_]*$ ]] || die "${pre}_DB_NAME invalid SQL identifier"
+  [[ "$dbu" =~ ^[a-z_][a-z0-9_]*$ ]] || die "${pre}_DB_USER invalid SQL identifier"
+  [ -n "$dbp" ] || die "${pre}_DB_PASSWORD empty"
+
+  log "project $p (service testbox-$p, LAN :$hp)"
+  app_env_file "$p"
+  log "ensuring DB $dbn (role $dbu) on app-postgres ..."
+  ensure_db "$dbn" "$dbu" "$dbp"
+  ok "DB ready: $dbn (role $dbu)"
+  resolve_image "$pre" "$img"
+  podman rm -f "testbox-$p" >/dev/null 2>&1 || true
+  podman-compose -f "$COMPOSE_FILE" up -d "testbox-$p"
+  open_port "$hp"
+  wait_health "$hp" "$health" "testbox-$p"
+}
+
+log "bootstrap starting (projects: ${selected[*]})"
+for p in "${selected[@]}"; do
+  deploy_project "$p"
 done
-if [ "$healthy" != true ]; then
-  warn "healthcheck failed; recent logs:"
-  podman logs --tail 30 testbox-app 2>&1 || true
-  die "testbox-app did not become healthy at $health_url"
-fi
-ok "testbox-app healthy"
 
-lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
-[ -n "$lan_ip" ] || lan_ip="<laptop-lan-ip>"
-
-ok "testbox up."
-ok "  local:   $health_url"
-ok "  LAN:     http://${lan_ip}:${TESTBOX_HOST_PORT}${TESTBOX_HEALTH_PATH}"
-ok "  devbox:  http://testbox-app:${APP_PORT}${TESTBOX_HEALTH_PATH}  (from devbox-agent)"
-ok "  DB:      podman exec app-postgres psql -U $TEST_DB_USER -d $TEST_DB_NAME -c 'select 1'"
+lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"; [ -n "$lan_ip" ] || lan_ip="<laptop-lan-ip>"
+ok "testbed up."
+for p in "${selected[@]}"; do
+  pre="$(upper "$p")"
+  hp="$(getv "${pre}_HOST_PORT")"; health="$(getv "${pre}_HEALTH_PATH")"; health="${health:-/health}"
+  port="$(getv "${pre}_PORT")"; port="${port:-3000}"
+  ok "  $p: local http://127.0.0.1:${hp}${health}  LAN http://${lan_ip}:${hp}${health}  devbox http://testbox-${p}:${port}${health}"
+done

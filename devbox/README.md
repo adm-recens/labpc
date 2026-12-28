@@ -248,9 +248,10 @@ podman-remote push "$LOCAL_REGISTRY/<app>:test"
 curl -s http://127.0.0.1:5000/v2/_catalog
 ```
 
-Then set `APP_IMAGE=localhost:5000/<app>:<tag>` in `testbox/.env` and run
-`bash setup-testbox.sh` on the host to pull + deploy. Full mental map, version
-iteration, rollback, migrations, and CI/CD mapping:
+Then set `<NAME>_IMAGE=localhost:5000/<app>:<tag>` (and the other `<NAME>_*`
+vars, plus add `<name>` to `TESTBOX_PROJECTS`) in `testbox/.env`, then run
+`bash setup-testbox.sh --project <name>` on the host to pull + deploy. Full
+mental map, version iteration, rollback, migrations, and CI/CD mapping:
 [`docs/app-build-deploy-guide.md`](../docs/app-build-deploy-guide.md).
 
 There is **no chromium container**: the chrome-devtools MCP launches its own

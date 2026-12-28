@@ -1,201 +1,119 @@
-# Testbox — Laptop Application Hosting Mimic
+# Testbox — Multi-Project Application Hosting Mimic
 
-Testbox runs an application container on the Fedora laptop the way production
-runs it (containerized, env-driven, network-reachable, backed by PostgreSQL),
-using **loose test controls** so applications can be exercised from other LAN
-devices before promotion to the ProDesk PROD zone.
+Testbox runs **one container per project** on the Fedora laptop the way
+production runs them (containerized, env-driven, network-reachable, backed by
+PostgreSQL), using **loose test controls** so apps can be exercised from other
+LAN devices before promotion to the ProDesk PROD zone.
 
-- Reuses the existing **`app-postgres`** container (shared with devbox).
-- Uses dedicated DB **`app_test`** / role **`app_test`** — dev `app_dev` untouched.
-- Joins shared podman network **`labpc-net`** (devbox-agent can reach it as
-  `testbox-app:3000`).
-- Pulls app images from the **local loopback registry** (`devbox-registry`,
-  `http://127.0.0.1:5000/v2/`) built/pushed from devbox-agent.
-- Exposes **only `testbox-app`** to the LAN: `0.0.0.0:8080 -> :3000`.
-- No Caddy/TLS/Cloudflare, no Gitea/registry auth, no auth: laptop-test-only.
-- End-to-end mental map + app build/deploy guide:
-  [`docs/app-build-deploy-guide.md`](../docs/app-build-deploy-guide.md).
+Projects share infrastructure but are isolated at runtime:
+
+- one shared **`app-postgres`** container, **one DB + owning role per project**;
+- one shared **`devbox-registry`** (local, `127.0.0.1:5000`, loopback only);
+- one shared podman network **`labpc-net`**;
+- one LAN-published container per project: `testbox-<app>`.
+
+Plan: `docs/superpowers/plans/2026-12-28-multi-project-testbed.md`.
+Build/deploy mental map: `docs/app-build-deploy-guide.md`.
 
 ## Architecture
 
 ```
 Fedora laptop (rootless podman, SELinux enforcing)
 └── podman network: labpc-net
-    ├── devbox-agent        opencode + MCPs + podman-remote (no app exposure)
-    ├── devbox-registry     local registry:2 (127.0.0.1:5000 only)
-    ├── app-postgres        postgres:16 (dev app_dev + test app_test)
-    └── testbox-app         LAN 0.0.0.0:8080 → container :3000
-          └── DATABASE_URL=postgresql://app_test:***@app-postgres:5432/app_test
+    ├── devbox-agent          opencode + MCPs (no LAN app exposure)
+    ├── devbox-registry       registry:2  (127.0.0.1:5000 only)
+    ├── app-postgres          postgres:16 (per-project DB + role)
+    ├── testbox-farmerapp     LAN 0.0.0.0:8080 → :3000  DB app_test
+    └── testbox-smoke         LAN 0.0.0.0:8081 → :3000  DB smoke_test
 ```
 
-## Fresh-run
+## Fresh run
 
 Requires devbox already set up (`bash setup-laptop.sh` creates `app-postgres`,
-`devbox-registry`, and `labpc-net`).
+`devbox-registry`, `labpc-net`).
 
 ```bash
 cd ~/labpc
-cp testbox/.env.example testbox/.env
-# optional: adjust TESTBOX_HOST_PORT, TEST_DB_PASSWORD, APP_* (see env contract)
-bash setup-testbox.sh
+cp testbox/.env.example testbox/.env   # set TESTBOX_PROJECTS + per-project vars
+bash setup-testbox.sh                  # all projects
+bash setup-testbox.sh --project smoke  # just one
 ```
 
-`setup-testbox.sh` is idempotent: it checks the local registry, creates the
-test role/DB, builds the smoke image or pulls the configured registry image,
-recreates `testbox-app`, opens the firewalld port if active, waits for
-`/health`, and prints URLs.
+`setup-testbox.sh` is idempotent: validates devbox, creates each project's
+DB/role, builds/pulls its image, recreates `testbox-<app>`, opens the firewalld
+port, and polls the health path from the host.
 
 ## Verify
 
 ```bash
-# local (incidental)
-curl -sS http://127.0.0.1:8080/health
-# → {"status":"ok","database":"up"}
-
-curl -sS http://127.0.0.1:8080/
-# → {"service":"testbox-smoke",...}
-
-# from another LAN device (replace with laptop LAN IP)
-curl -sS http://<laptop-lan-ip>:8080/health
-
-# from inside devbox-agent (shared network DNS)
-podman exec devbox-agent sh -c 'curl -fsS http://testbox-app:3000/health'
-
-# test DB works; dev DB remains intact
-podman exec app-postgres psql -U app_test -d app_test -c 'select 1'
-podman exec app-postgres psql -U admin -d app_dev -c 'select 1'
-
-# containers + network + local registry
+curl -sS http://127.0.0.1:8080/healthz        # farmerapp
+curl -sS http://127.0.0.1:8081/health         # smoke
+curl -sS http://<laptop-lan-ip>:8080/healthz
+podman exec devbox-agent sh -c 'curl -fsS http://testbox-smoke:3000/health'
 podman ps --format '{{.Names}} {{.Status}}'
-podman network inspect labpc-net >/dev/null && echo labpc-net-ok
-curl -fsS http://127.0.0.1:5000/v2/ && echo registry-ok
-
-# firewalld (if active)
-firewall-cmd --query-port=8080/tcp
+curl -fsS http://127.0.0.1:5000/v2/_catalog   # registry (loopback)
 ```
 
-## URLs / naming
+## Env contract
 
-| What | Where |
-|------|-------|
-| Test app on laptop | `http://127.0.0.1:8080` (incidental) |
-| Test app on LAN | `http://<laptop-lan-ip>:8080` |
-| Test app from devbox-agent | `http://testbox-app:3000` |
-| Test DB | `podman exec app-postgres psql -U app_test -d app_test` |
-| Shared network | `labpc-net` |
-| Local registry | `http://127.0.0.1:5000/v2/` (loopback only) |
+`testbox/.env` (gitignored) — one block per project, `<NAME>_*` (upper-case):
 
-`APP_PORT` is the container port; `TESTBOX_HOST_PORT` is the host/LAN port.
+| Variable | Meaning |
+|----------|---------|
+| `TESTBOX_PROJECTS` | space-separated project names (maps to `testbox-<name>`) |
+| `<NAME>_IMAGE` | image tag to run (registry ref recommended) |
+| `<NAME>_PORT` | container listen port (default 3000) |
+| `<NAME>_HOST_PORT` | LAN host port (unique per project) |
+| `<NAME>_HEALTH_PATH` | health path polled by the script |
+| `<NAME>_DB_NAME` / `_DB_USER` / `_DB_PASSWORD` | per-project DB + owning role |
+| `<NAME>_MEM` | container memory cap (protect the 12 GB laptop) |
+| `<NAME>_BUILD_CONTEXT` / `_DOCKERFILE` | optional host-side build |
 
-## App contract (swap the smoke app for a real app)
+App-specific runtime env lives in gitignored `testbox/apps/<name>.env`
+(template `apps/.env.example`). `DATABASE_URL`/`PORT` are injected by compose;
+never put secrets there, never commit them.
 
-`testbox/.env` drives the image contract:
+Apps must listen on `0.0.0.0:${PORT}` and honor `DATABASE_URL`.
 
-| Variable | Meaning | Default |
-|----------|---------|---------|
-| `APP_IMAGE` | Image tag to run | `testbox-smoke:latest` |
-| `APP_BUILD_CONTEXT` | Optional Docker build context (relative to `testbox/` or absolute) | empty |
-| `APP_DOCKERFILE` | Dockerfile path/name inside build context | `Dockerfile` |
-| `APP_PORT` | Port the app listens on inside container | `3000` |
-| `TESTBOX_HOST_PORT` | Host/LAN published port | `8080` |
-| `TESTBOX_HEALTH_PATH` | Path polled by `setup-testbox.sh` | `/health` |
-| `TEST_DB_USER` / `TEST_DB_PASSWORD` / `TEST_DB_NAME` | Dedicated test DB credentials | `app_test` / `testpass` / `app_test` |
+## Add a project
 
-To run a real app (registry workflow — recommended):
+1. Add a service block to `testbox/compose.yaml`:
+   `testbox-<name>` with `image: ${<NAME>_IMAGE}`, `env_file: apps/<name>.env`,
+   `DATABASE_URL` to `app-postgres`, `ports: 0.0.0.0:${<NAME>_HOST_PORT}:...`,
+   a per-app volume, `mem_limit`, `networks: [labpc-net]`.
+2. Add `<NAME>_*` vars + append the name to `TESTBOX_PROJECTS` in `testbox/.env`.
+3. `bash setup-testbox.sh --project <name>`.
 
-1. App must listen on `0.0.0.0:${APP_PORT}`, honor `DATABASE_URL`, expose a
-   health endpoint, and ship a `Dockerfile` (add `.dockerignore`).
-2. Inside `devbox-agent`, build and push an immutable tag:
-   ```bash
-   cd /projects/<app>
-   podman-remote build -t "$LOCAL_REGISTRY/<app>:0.1.0" .
-   podman-remote push "$LOCAL_REGISTRY/<app>:0.1.0"
-   ```
-3. On host, set `testbox/.env`:
-   ```dotenv
-   APP_IMAGE=localhost:5000/<app>:0.1.0
-   APP_BUILD_CONTEXT=
-   ```
-4. Put app-specific env in `testbox/app.env` (gitignored; see
-   `app.env.example`). Do not add `TEST_DB_*` there; compose injects
-   `DATABASE_URL`.
-5. Run `bash setup-testbox.sh` on host → pulls image from local registry,
-   recreates `testbox-app`, waits for health.
+## Rollback / promotion
 
-Alternatives:
-- Host-side source build (no registry): set `APP_BUILD_CONTEXT=/path/to/app`
-  (plus optional `APP_DOCKERFILE`) and `APP_IMAGE=localhost/<app>:test`.
-- Prebuilt local image: set `APP_IMAGE=<ref>` and leave `APP_BUILD_CONTEXT`
-  empty; script checks the image exists locally.
+Set `<NAME>_IMAGE` to an older immutable tag and re-run the script. The same
+tested tag is the promotion artifact; PROD uses a TLS/token registry. Never
+rebuild for promotion — promote the exact tested tag.
 
-Iterate with a new tag (`0.2.0`), push, update `APP_IMAGE`, rerun
-`bash setup-testbox.sh`. Roll back by setting the old tag. Full guide:
-[`docs/app-build-deploy-guide.md`](../docs/app-build-deploy-guide.md).
+## Security rules (non-negotiable)
 
-`testbox/app.env` is created from `app.env.example` on first setup. Env tokens
-in `app.env` do not expand `${...}` references; use literal values there.
+- Per project: own container, own DB + **least-privilege owning role** (no
+  SUPERUSER/CREATEROLE, no cross-project DB access).
+- Only `testbox-<app>` is LAN-published. Registry stays loopback; `app-postgres`
+  is never published; app containers join only `labpc-net`.
+- Secrets only in gitignored `testbox/.env` and `testbox/apps/<name>.env`
+  (chmod 600); never in compose, images, git, or logs.
+- Rootless podman; SELinux Enforcing; app containers keep default confinement.
+- Images from the loopback registry by immutable tag; `--tls-verify=false` only
+  for `127.0.0.1`/`localhost`. Default-deny firewall; open only declared ports.
 
-## Dev-app convention (not hosted by devbox)
+## Garbage collection
 
-Devbox hosts no application service. For dev runs, start the app on-demand and
-keep it laptop-local:
+`gc.sh` (host) manages harness artifacts; it never touches data volumes:
 
 ```bash
-# example only — on-demand dev container, local-only publish
-podman run --rm -p 127.0.0.1:3000:3000 \
-  --network labpc-net \
-  -e DATABASE_URL=postgresql://admin:devpass@app-postgres:5432/app_dev \
-  <dev-image>
+bash gc.sh report             # disk, pinned tags, registry tags, volumes
+bash gc.sh images --apply     # reclaim unused/intermediate images
+bash gc.sh registry --apply   # retire non-kept tags + offline registry GC
+bash gc.sh all --apply
 ```
 
-- Dev URL: `http://127.0.0.1:<dev-port>` (example `3000`) — never publish dev apps to the LAN.
-- Dev DB: `app_dev` on `app-postgres`.
-- Testbox is the only LAN-exposed app environment.
-
-## Operations
-
-```bash
-# logs / status
-podman logs -f testbox-app
-podman ps --format '{{.Names}} {{.Status}}'
-
-# stop / start the testbox compose project (does not remove labpc-net)
-set -a; . testbox/.env; set +a
-export APP_ENV_FILE="$PWD/testbox/app.env"
-podman-compose -f testbox/compose.yaml down
-podman-compose -f testbox/compose.yaml up -d
-
-# rebuild/redeploy after changing code/config/image
-podman rm -f testbox-app
-bash setup-testbox.sh
-```
-
-`setup-testbox.sh` pulls `localhost:5000/...` refs from the local registry
-(`--tls-verify=false` for loopback HTTP) before recreating `testbox-app`; check
-pushed tags with `curl http://127.0.0.1:5000/v2/_catalog`.
-
-Reset test data (drops/recreates only the test DB):
-
-```bash
-podman stop testbox-app
-podman exec app-postgres psql -U admin -d app_dev -c \
-  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='app_test' AND pid<>pg_backend_pid();"
-podman exec app-postgres psql -U admin -d app_dev -c 'DROP DATABASE IF EXISTS app_test;'
-bash setup-testbox.sh
-```
-
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `app-postgres is not running` / `labpc-net missing` | devbox not migrated/set up | run `bash setup-laptop.sh` (removes legacy `devbox-postgres`, preserves `pgdata`) |
-| `legacy devbox-postgres still exists` | old devbox container | run `bash setup-laptop.sh` |
-| `local registry not reachable` | `devbox-registry` not running | run `bash setup-laptop.sh`; `curl http://127.0.0.1:5000/v2/`; `podman logs devbox-registry` |
-| pull fails / wrong tag | tag not pushed or wrong registry ref | `curl http://127.0.0.1:5000/v2/_catalog`; use `localhost:5000/<app>:<tag>` |
-| health 503 / `database: down` | wrong test creds, DB not ready, or app can't resolve `app-postgres` | `podman logs testbox-app`; `podman exec app-postgres psql -U app_test -d app_test -c 'select 1'`; re-run `setup-testbox.sh` |
-| LAN clients can't connect | firewalld port closed or app not bound | `sudo firewall-cmd --permanent --add-port=${TESTBOX_HOST_PORT:-8080}/tcp && sudo firewall-cmd --reload`; check `podman port testbox-app` |
-| `APP_IMAGE ... not found` | prebuilt ref missing and no build context | build the image first or set `APP_BUILD_CONTEXT` |
-| legacy `devbox-postgres` container still shown by `podman ps -a` | setup not rerun | `bash setup-laptop.sh` |
-
-Laptop-test-only note: `testpass` and the smoke app are not production
-credentials/artifacts; never promote them.
+Registry keep-set = every `<NAME>_IMAGE` tag in `testbox/.env` + `GC_KEEP_TAGS`.
+Tag deletion requires `REGISTRY_STORAGE_DELETE_ENABLED=true`
+(`devbox/compose.yaml`; recreate the registry once). Registry GC stops the
+registry briefly, runs `garbage-collect` (dry-run then real), and restarts it.

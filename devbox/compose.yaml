@@ -71,6 +71,9 @@ services:
     image: docker.io/library/registry:2
     container_name: devbox-registry
     hostname: registry
+    environment:
+      # allow gc.sh to retire tags (offline GC reclaims the blobs afterward)
+      - REGISTRY_STORAGE_DELETE_ENABLED=true
     networks:
       - labpc-net
     ports:
