@@ -44,6 +44,7 @@ devbox/                          ← the containerized opencode dev env (LAPTOP)
   compose.yaml                   ← agent + app-postgres:16 + registry:2 on shared labpc-net
   opencode.json                  ← THE opencode config (plugins/skills/mcp)
   opencode-host.sh               ← host wrapper installed as ~/.local/bin/opencode
+  bin/app-push                   ← agent helper: per-app build+push+GC hygiene
   .env.example                   ← template; copy → .env (gitignored)
   plugins/{caveman.js,caveman-config.cjs,graphify.js}
   skills/                        ← baked curated skills (engineering, ponytail, ui) + licenses
@@ -106,7 +107,8 @@ Architecture (all decisions locked):
 - **App image workflow:** agent has `podman-remote` + writable host rootless
   podman socket (`CONTAINER_HOST=unix:///run/podman/podman.sock`, socket mounted
   without `:Z`, agent `security_opt: label=disable`), builds/pushes
-  `localhost:5000/<app>:<tag>` to the local registry; host `setup-testbox.sh`
+  `localhost:5000/<app>:<tag>` to the local registry (agent helper `app-push`
+  builds, pushes, and keeps last-3 tags); host `setup-testbox.sh`
   pulls that ref and recreates `testbox-<app>`. Guide:
   `docs/app-build-deploy-guide.md`. CI runner/pipeline deferred (contract maps to
   future Gitea Actions; local registry is HTTP/loopback, prod uses TLS+token).
@@ -231,10 +233,11 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
 - **Bootstrap:** `setup-testbox.sh [--project <name>]` validates devbox
   (`app-postgres` + `labpc-net`) + registry `/v2/`, creates DB/role, resolves
   image, recreates `testbox-<app>`, opens firewalld port, polls health.
-- **GC:** `gc.sh report|images|registry [--apply]` — image prune (`-a` keeps
-  running containers) + per-repo registry tag retention (keep every pinned
-  `<APP>_IMAGE` tag + `GC_KEEP_TAGS`) + offline registry GC. Registry tag delete
-  needs `REGISTRY_STORAGE_DELETE_ENABLED=true` (devbox compose).
+- **GC:** per-app on each `app-push` (`devbox/bin/app-push`): keeps last-3 tag
+  history, removes older local images + registry tags for that app. Global
+  `gc.sh report|images|registry [--apply]` reclaims intermediate build layers
+  and registry blobs (keep-set = pinned `<APP>_IMAGE` tags + `GC_KEEP_TAGS`);
+  registry tag delete needs `REGISTRY_STORAGE_DELETE_ENABLED=true`.
 - **Dev convention (documented only):** devbox hosts no app service; dev apps
   run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
   LAN-exposed.
@@ -265,11 +268,16 @@ rollback, migrations, and CI-CD mapping: `docs/app-build-deploy-guide.md`.
    publish dev apps to LAN. Stop with Ctrl+C.
 3. **Build + push test artifact (agent):**
    ```bash
-   podman-remote build -t "$LOCAL_REGISTRY/<app>:0.1.0" .
-   podman-remote push "$LOCAL_REGISTRY/<app>:0.1.0"
+   cd /projects/<app>
+   app-push 0.1.0        # APP_NAME=<repo> if the dir name differs (e.g. farmer-erp -> farmerapp)
    ```
-   Use immutable tags (`0.1.0`, git SHA). Host verify:
-   `curl -s http://127.0.0.1:5000/v2/_catalog`.
+   `app-push` builds + pushes `$LOCAL_REGISTRY/<repo>:<tag>` and keeps only the
+   last 3 tags (local images + registry tags) for that app. Raw
+   `podman-remote build/push` still works but skips that hygiene. Use immutable
+   tags (`0.1.0`, git SHA). Host verify:
+   `curl -s http://127.0.0.1:5000/v2/_catalog`. Intermediate build layers and
+   registry blobs are reclaimed only by the occasional host `bash gc.sh
+   images|registry --apply`.
 4. **Deploy test (host):** add a `testbox-<app>` compose service + `<APP>_*`
    vars in `testbox/.env` (`<APP>_IMAGE=localhost:5000/<app>:0.1.0`, unique
    `<APP>_HOST_PORT`, `<APP>_DB_*`), put app env in gitignored

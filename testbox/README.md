@@ -104,7 +104,15 @@ rebuild for promotion — promote the exact tested tag.
 
 ## Garbage collection
 
-`gc.sh` (host) manages harness artifacts; it never touches data volumes:
+**Per app, on each build/push (agent):** `app-push` (`devbox/bin/app-push`)
+records the tag, pushes it, and keeps only the last 3 tags for that app —
+deleting older **local images** and **registry tags**. This is inherited by any
+project; override the repo name with `APP_NAME=<repo>` when the directory name
+differs (e.g. `farmer-erp` -> `farmerapp`).
+
+**Global sweep (host):** intermediate build layers and registry layer blobs
+can only be reclaimed globally, so run `gc.sh` occasionally; it never touches
+data volumes:
 
 ```bash
 bash gc.sh report             # disk, pinned tags, registry tags, volumes

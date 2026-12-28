@@ -187,6 +187,17 @@ committed to git — compose interpolates it.
 - [ ] **Security gate:** registry loopback-only; GC never runs while a build is
   active; no `volume rm`/`system reset`/`down -v`; no data volume touched.
 
+### Per-app GC on build/push (agent) — inherited
+
+- [ ] **Step 4:** Add `devbox/bin/app-push` (on agent PATH via compose) that
+  builds+pushes `${LOCAL_REGISTRY}/<repo>:<tag>`, records tag history in a
+  gitignored `testbox/.state/<repo>.tags` (last 3), then rises strictly
+  per-app: removes older local images and registry tags for that repo only.
+  `APP_NAME=<repo>` overrides the directory-name default.
+- [ ] **Caveat:** intermediate `<none>` layers and registry layer blobs are
+  global-only — reclaimed by the occasional `gc.sh images|registry --apply`,
+  not per push (strict per-app decision).
+
 ---
 
 ## Task 6: Docs

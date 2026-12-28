@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# app-push — build + push an app image, then apply per-app GC hygiene.
+# Run from the app project directory inside devbox-agent (e.g. /projects/<app>).
+#
+# Per-push (strict, app-scoped): keep the last APP_KEEP_TAGS (default 3) tag
+# history in a gitignored state file, delete older *local* tagged images for
+# this app, and retire older registry tags for this app. Intermediate build
+# layers and registry blobs are reclaimed only by the host `gc.sh` sweep.
+#
+# Repo name defaults to the current directory name; override with APP_NAME
+# (e.g. APP_NAME=farmerapp app-push 1.0.0 when the dir is farmer-erp).
+set -euo pipefail
+
+log()  { printf '\033[36m[app-push]\033[0m %s\n' "$*"; }
+ok()   { printf '\033[32m[ok]\033[0m %s\n' "$*"; }
+warn() { printf '\033[33m[warn]\033[0m %s\n' "$*"; }
+die()  { printf '\033[31m[err]\033[0m %s\n' "$*" >&2; exit 1; }
+
+command -v podman-remote >/dev/null 2>&1 || die "podman-remote missing (run inside devbox-agent)"
+
+LOCAL_REGISTRY="${LOCAL_REGISTRY:-localhost:5000}"
+REGISTRY_SERVICE="${REGISTRY_SERVICE:-devbox-registry:5000}"
+STATE_DIR="${APP_PUSH_STATE_DIR:-/workspace/testbox/.state}"
+KEEP="${APP_KEEP_TAGS:-3}"
+[[ "$KEEP" =~ ^[0-9]+$ ]] && [ "$KEEP" -ge 1 ] || die "APP_KEEP_TAGS must be a positive integer"
+
+app="${APP_NAME:-$(basename "$PWD")}"
+[ -n "$app" ] && [ "$app" != "/" ] || die "run from an app directory (or set APP_NAME)"
+
+tag="${1:-}"
+if [ -z "$tag" ]; then
+  tag="$(git rev-parse --short HEAD 2>/dev/null || true)"
+  [ -n "$tag" ] || tag="$(date +%Y%m%d%H%M%S)"
+fi
+ref="${LOCAL_REGISTRY}/${app}:${tag}"
+
+[ -f Dockerfile ] || warn "no Dockerfile in $PWD (build may fail)"
+
+log "building $ref"
+podman-remote build -t "$ref" .
+log "pushing $ref"
+podman-remote push "$ref"
+
+mkdir -p "$STATE_DIR"
+hist="$STATE_DIR/${app}.tags"
+touch "$hist"
+tmp="$(mktemp)"
+{ grep -vx -- "$tag" "$hist" 2>/dev/null || true; printf '%s\n' "$tag"; } | tail -n "$KEEP" > "$tmp"
+mv "$tmp" "$hist"
+ok "tag history ($app): $(tr '\n' ' ' < "$hist")"
+
+# strict per-app local image prune (only this app's tags, never in-use ones)
+for t in $(podman-remote images --filter "reference=${LOCAL_REGISTRY}/${app}" --format '{{.Tag}}' 2>/dev/null | sort -u); do
+  [ -n "$t" ] || continue
+  grep -qx -- "$t" "$hist" && continue
+  if podman-remote rmi "${LOCAL_REGISTRY}/${app}:${t}" >/dev/null 2>&1; then
+    ok "removed local image ${app}:${t}"
+  else
+    warn "kept local image ${app}:${t} (in use or error)"
+  fi
+done
+
+# strict per-app registry tag retirement (manifest delete; blobs via gc.sh)
+base="http://${REGISTRY_SERVICE}"
+if curl -fsS --max-time 3 "$base/v2/" >/dev/null 2>&1; then
+  remote="$(curl -fsS "$base/v2/${app}/tags/list" 2>/dev/null \
+    | python3 -c 'import sys,json;print("\n".join(json.load(sys.stdin).get("tags") or []))' 2>/dev/null || true)"
+  delete_disabled=0
+  for t in $remote; do
+    grep -qx -- "$t" "$hist" && continue
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$base/v2/${app}/manifests/${t}")"
+    case "$code" in
+      202) ok "retired registry tag ${app}:${t}" ;;
+      404) : ;;
+      405) delete_disabled=1 ;;
+      *)   warn "registry delete ${app}:${t} -> HTTP $code" ;;
+    esac
+  done
+  [ "$delete_disabled" = 1 ] && warn "registry delete disabled; set REGISTRY_STORAGE_DELETE_ENABLED=true and recreate devbox-registry"
+else
+  warn "registry not reachable at $base; skipped tag retirement"
+fi
+
+ok "app-push done: $ref (keep last ${KEEP})"

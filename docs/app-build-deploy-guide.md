@@ -123,9 +123,13 @@ Dev is laptop-local only (`127.0.0.1:3000`); never publish dev apps to LAN.
 
 ```bash
 cd /projects/notes-app
-podman-remote build -t "$LOCAL_REGISTRY/notes-app:0.1.0" .
-podman-remote push "$LOCAL_REGISTRY/notes-app:0.1.0"
+app-push 0.1.0        # APP_NAME=<repo> if dir name differs (e.g. farmer-erp -> farmerapp)
 ```
+
+`app-push` builds + pushes `$LOCAL_REGISTRY/notes-app:0.1.0`, then applies
+per-app hygiene: keeps the last 3 deployed tags in a gitignored state file and
+removes older **local images** and **registry tags** for this app. Raw
+`podman-remote build/push` still works but skips that hygiene.
 
 `LOCAL_REGISTRY` defaults to `localhost:5000`. Use immutable tags (`0.1.0`,
 git short SHA); avoid `latest` for traceability. Confirm on the host:
@@ -187,14 +191,16 @@ curl -fsS http://testbox-notes:3000/health
 
 ```text
 edit in devbox-agent → test dev (127.0.0.1, app_dev)
-  → build+push new tag localhost:5000/notes-app:0.2.0
+  → app-push 0.2.0   (build + push, keeps last 3 tags for this app)
   → update NOTES_IMAGE in testbox/.env
   → bash setup-testbox.sh --project notes   (pull + recreate + health)
   → test LAN URL again
 ```
 
-Other projects keep running while one project is redeployed. Old tags remain in
-the registry for rollback. Each project's DB persists across redeploys.
+Other projects keep running while one project is redeployed. The last 3 tags
+remain in the registry for rollback. Each project's DB persists across
+redeploys. Intermediate build layers/registry blobs are reclaimed by an
+occasional host `gc.sh images|registry --apply`.
 
 ### Rollback (no rebuild)
 
@@ -235,6 +241,9 @@ bash setup-testbox.sh --project notes
 ```bash
 podman-remote version
 echo "$LOCAL_REGISTRY"               # localhost:5000
+# primary per-app path (build + push + keep last 3 tags for this app):
+app-push <tag>
+# raw fallback (no hygiene):
 podman-remote build -t "$LOCAL_REGISTRY/<app>:<tag>" .
 podman-remote push "$LOCAL_REGISTRY/<app>:<tag>"
 ```
