@@ -216,35 +216,20 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
 
 ## Testbox (laptop multi-project app host) — current state
 
-- **Purpose:** pre-production app testing on the laptop; each project runs in
-  its own container, sharing `app-postgres` + `devbox-registry` + `labpc-net`.
-  Only `testbox-<app>` containers are LAN-exposed.
-- **Compose:** `testbox/compose.yaml` — one service `testbox-<app>` per project
-  on external `labpc-net`, published `0.0.0.0:${<APP>_HOST_PORT}` → container
-  `${<APP>_PORT}`; env `DATABASE_URL` → per-project DB+role on `app-postgres`.
-- **Image source:** `podman-compose` uses the exported `<APP>_IMAGE`; registry
-  refs pulled with `--tls-verify=false` (loopback only); host-side
-  `<APP>_BUILD_CONTEXT`/`_DOCKERFILE` rebuilds; `testbox-smoke:latest` builds the
-  smoke app. Immutable tags; same tag is the promotion artifact.
-- **Shared DB, isolated roles:** `app-postgres`; `setup-testbox.sh` creates each
-  project's DB + owning least-privilege role idempotently. `farmerapp` retains
-  the existing `app_test` DB (no data loss); new projects use `<app>_test`.
-  Smoke uses `smoke_test`. Dev `app_dev` untouched.
-- **Security:** per-project container/DB/role; only app ports LAN-open; registry
-  loopback; DB never published; secrets only in gitignored `testbox/.env` +
-  `testbox/apps/<app>.env` (chmod 600); SELinux Enforcing; per-service
-  `mem_limit`; default-deny firewall.
-- **Bootstrap:** `setup-testbox.sh [--project <name>]` validates devbox
-  (`app-postgres` + `labpc-net`) + registry `/v2/`, creates DB/role, resolves
-  image, recreates `testbox-<app>`, opens firewalld port, polls health.
-- **GC:** per-app on each `app-push` (`devbox/bin/app-push`): keeps last-3 tag
-  history, removes older local images + registry tags for that app. Global
-  `gc.sh report|images|registry [--apply]` reclaims intermediate build layers
-  and registry blobs (keep-set = pinned `<APP>_IMAGE` tags + `GC_KEEP_TAGS`);
-  registry tag delete needs `REGISTRY_STORAGE_DELETE_ENABLED=true`.
-- **Dev convention (documented only):** devbox hosts no app service; dev apps
-  run on-demand, laptop-local only (`127.0.0.1:<dev-port>`), DB `app_dev`; never
-  LAN-exposed.
+- **What:** one `testbox-<app>` container per project on `labpc-net`, sharing
+  `app-postgres` (per-project DB + owning least-privilege role) and the loopback
+  `devbox-registry`. Only `testbox-<app>` ports are LAN-exposed; secrets only in
+  gitignored `testbox/.env` + `testbox/apps/<app>.env` (chmod 600); SELinux
+  Enforcing; per-service `mem_limit`; default-deny firewall. `farmerapp` keeps
+  the existing `app_test` DB; new projects use `<app>_test`.
+- **Run:** `bash setup-testbox.sh [--project <name>]`. Single source of truth for
+  the env contract and steps: `testbox/README.md`; design:
+  `docs/superpowers/plans/2026-12-28-multi-project-testbed.md`.
+- **GC:** per-app on `app-push` (keep last-3 tags); global `gc.sh` sweep for
+  intermediate build layers + registry blobs. Registry tag delete needs
+  `REGISTRY_STORAGE_DELETE_ENABLED=true` (devbox compose).
+- **Dev convention:** devbox hosts no app service; dev runs are on-demand,
+  laptop-local (`127.0.0.1:<dev-port>`), DB `app_dev`, never LAN-exposed.
 - **Out of scope (now):** Caddy/TLS/Cloudflare, Gitea/registry auth, CI runner,
   systemd, dev-app compose service, PROD app-store (direction only:
   `docs/superpowers/specs/2026-12-28-app-store-design.md`). Test creds

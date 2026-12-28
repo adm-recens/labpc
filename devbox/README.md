@@ -241,8 +241,7 @@ the host podman service, and images are stored in host rootless storage.
 ```bash
 # inside devbox-agent
 cd /projects/<app>
-podman-remote build -t "$LOCAL_REGISTRY/<app>:test" .
-podman-remote push "$LOCAL_REGISTRY/<app>:test"
+app-push test        # APP_NAME=<repo> if dir name differs
 
 # on Fedora host
 curl -s http://127.0.0.1:5000/v2/_catalog

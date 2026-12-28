@@ -264,21 +264,11 @@ For each project `<NAME>`:
 3. `<NAME>_IMAGE=localhost:${REGISTRY_PORT}/...` → pull from local registry.
 4. Anything else → require the image to exist locally.
 
-`testbox/.env` values (one block per project):
-
-| Variable | Meaning | Default |
-|---|---|---|
-| `TESTBOX_PROJECTS` | space-separated project names | (required) |
-| `<NAME>_IMAGE` | image ref to test | `testbox-smoke:latest` (smoke) |
-| `<NAME>_BUILD_CONTEXT` | optional source dir for host-side build | empty |
-| `<NAME>_DOCKERFILE` | Dockerfile inside build context | `Dockerfile` |
-| `<NAME>_PORT` | app listen port inside container | `3000` |
-| `<NAME>_HOST_PORT` | host/LAN published port (unique) | `8080` (farmerapp) |
-| `<NAME>_HEALTH_PATH` | health path polled on deploy | `/health` |
-| `<NAME>_DB_NAME` / `_DB_USER` / `_DB_PASSWORD` | per-project DB + role | required |
-| `<NAME>_MEM` | container memory cap | `1g` (farmerapp) |
-
-Registry port comes from `devbox/.env` `REGISTRY_PORT` (default `5000`).
+`testbox/.env` per-project `<NAME>_*` variables (`IMAGE`, `PORT`, `HOST_PORT`,
+`HEALTH_PATH`, `DB_NAME`/`DB_USER`/`DB_PASSWORD`, `MEM`, optional
+`BUILD_CONTEXT`/`DOCKERFILE`) are defined canonically in
+[`testbox/README.md`](../testbox/README.md#env-contract). Registry port comes
+from `devbox/.env` `REGISTRY_PORT` (default `5000`).
 
 ---
 

@@ -267,8 +267,7 @@ bash setup-testbox.sh --project smoke
 # real app (registry workflow)
 # inside devbox-agent:
 #   cd /projects/<app>
-#   podman-remote build -t "$LOCAL_REGISTRY/<app>:0.1.0" .
-#   podman-remote push "$LOCAL_REGISTRY/<app>:0.1.0"
+#   app-push 0.1.0        # APP_NAME=<repo> if dir name differs
 # on host: add a testbox-<app> compose service + <NAME>_* vars in testbox/.env,
 # add the name to TESTBOX_PROJECTS, put app env in testbox/apps/<app>.env,
 # then: bash setup-testbox.sh --project <app>

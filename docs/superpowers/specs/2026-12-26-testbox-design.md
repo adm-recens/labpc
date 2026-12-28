@@ -2,6 +2,10 @@
 
 - **Date:** 2026-12-26
 - **Status:** Approved design, implemented
+- **Superseded 2026-12-28:** the single-slot `testbox-app` model below was
+  replaced by the multi-project compose host. See
+  `docs/superpowers/plans/2026-12-28-multi-project-testbed.md` and
+  `testbox/README.md`. Kept for historical context.
 - **Host:** Fedora laptop (12 GB RAM, `admin` user, rootless podman, SELinux enforcing)
 - **Scope:** A laptop-local application hosting platform ("testbox") that mimics the production app runtime closely enough to test applications before promoting them to the ProDesk production zone.
 
