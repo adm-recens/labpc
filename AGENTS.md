@@ -238,13 +238,12 @@ skills/MCPs, and the host wrapper (old pre-keep-id volumes must be removed once)
   deploy helper script, systemd, dev-app compose service. Test creds
   (`testpass`), smoke app, and local HTTP loopback registry never promote.
 
-## Building a real app — quick start (next sessions)
+## Building a real app — quick start
 
-Full mental map + iteration/rollback/migrations/CI-CD mapping:
-`docs/app-build-deploy-guide.md`. Live farmer-erp build progress, prompt
-sequence, and D-011 devbox runtime adapter:
-`docs/superpowers/plans/2026-12-26-farmer-erp-dev-execution.md` (in progress —
-through Plans P1–P4 as of 2026-12-26; next Plan P5).
+This harness is project-agnostic: any project under `PROJECTS_DIR`
+(`~/Projects/<app>`, mounted as `/projects/<app>` in `devbox-agent`) uses it for
+dev runs, registry push, and testbox deploys. Full mental map, iteration,
+rollback, migrations, and CI-CD mapping: `docs/app-build-deploy-guide.md`.
 
 1. **Create project on host** under `PROJECTS_DIR` (`~/Projects/<app>`); inside
    `devbox-agent` it is `/projects/<app>` (bind-mounted, persists on host).
