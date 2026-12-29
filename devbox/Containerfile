@@ -7,6 +7,7 @@ ARG NODE_SETUP=setup_lts.x
 ARG CACHE_BUST=0
 ARG OPENCODE_VERSION=latest
 ARG MCP_VERSION=latest
+ARG LSP_VERSION=latest
 ARG SUPERPOWERS_REF=main
 
 RUN echo "cache-bust=${CACHE_BUST}" >/dev/null \
@@ -28,7 +29,11 @@ RUN npm install --prefix /opt/opencode --no-audit --no-fund \
       "superpowers@git+https://github.com/obra/superpowers.git#${SUPERPOWERS_REF}" \
       "postgres-mcp@${MCP_VERSION}" \
       "@modelcontextprotocol/server-filesystem@${MCP_VERSION}" \
-      "chrome-devtools-mcp@${MCP_VERSION}"
+      "chrome-devtools-mcp@${MCP_VERSION}" \
+      "typescript-language-server@${LSP_VERSION}" \
+      "typescript@${LSP_VERSION}" \
+      "pyright@${LSP_VERSION}" \
+      "bash-language-server@${LSP_VERSION}"
 
 COPY plugins/ /opt/opencode/plugins/
 COPY skills/ /opt/opencode/skills/

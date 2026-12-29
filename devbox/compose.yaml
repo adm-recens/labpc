@@ -16,8 +16,15 @@ services:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - CHROME_DEBUG_URL=${CHROME_DEBUG_URL:-}
       - CONTAINER_HOST=unix:///run/podman/podman.sock
       - LOCAL_REGISTRY=localhost:${REGISTRY_PORT:-5000}
+      - OPENCODE_EXPERIMENTAL_LSP_TOOL=1
+      - OPENCODE_DISABLE_LSP_DOWNLOAD=true
+      - OPENCODE_ENABLE_PARALLEL=1
+      - OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=1
+      - CAVEMAN_DEFAULT_MODE=off
       - PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/devbox/bin
     volumes:
       - ${REPO_DIR:-.}:/workspace:Z

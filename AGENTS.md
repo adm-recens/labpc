@@ -43,7 +43,8 @@ lib/{lifecycle,platform}.sh
 tools/{resolve-versions,vendor-update,git-setup,selftest}.sh
 .githooks/ pre-push
 devbox/    Containerfile compose.yaml compose.file-logs.yaml opencode.json
-           host wrapper app-push skills/ plugins/ extras/ .env.example
+           agents/ opencode-host.sh bin/{app-push,chrome-mcp} skills/ plugins/
+           extras/ .env.example
 testbox/   Containerfile compose.yaml compose.file-logs.yaml app/ apps/.env.example .env.example
 docs/      architecture.md runbook.md troubleshooting.md security.md
            app-build-deploy-guide.md operations/git-push-setup.md
@@ -78,6 +79,13 @@ docs/archive/   prodesk/ farmerapp/ dev-history/   (historical, excluded)
 - The agent has Node 24+ LTS, Python 3, git, curl, gcc/make, and
   `podman-remote`. No pip/venv/Bun/Rust/Go/Java; durable tools belong in the
   Containerfile.
+- opencode is V1: use `plugin` (singular). Native LSP is configured under `lsp`
+  and the agent `lsp` tool needs `OPENCODE_EXPERIMENTAL_LSP_TOOL=1`.
+- Subagents live in `devbox/agents/` and install into the config volume; never
+  create a repo-root `.opencode/`.
+- Parallel/background subagents are enabled (`OPENCODE_ENABLE_PARALLEL=1`,
+  `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=1`); dispatch only independent,
+  non-overlapping work.
 
 ## Git
 

@@ -87,6 +87,82 @@ Once `core.hooksPath` is enabled by `init`, the `.githooks/pre-push` guard
 blocks raw `git push`; the wrapper asks for explicit confirmation. See
 [operations/git-push-setup.md](operations/git-push-setup.md).
 
+## Agents and optional MCPs
+
+Subagents install with the config:
+
+```bash
+podman exec devbox-agent opencode agent list
+podman exec devbox-agent sh -c 'cd /workspace && opencode debug lsp symbols install'
+podman exec devbox-agent opencode stats --days 7
+```
+
+The agent `lsp` tool is enabled with `OPENCODE_EXPERIMENTAL_LSP_TOOL=1`; LSP
+servers are declared under `lsp`, and automatic downloads are disabled because
+the servers are baked into the image.
+
+Parallel subagents are enabled. Ask the primary agent to dispatch independent
+work, or call `task` with `background=true`. Use it only for non-overlapping
+tasks (separate files or read-only reviews); the custom subagents cannot launch
+more subagents. The TUI also exposes a "Background subagents" command.
+
+`caveman` now loads (V1 `plugin` key) but defaults to off. Enable it with
+`/caveman full` when you want trimmed prose.
+
+Chromium is the only browser MCP: chrome-devtools. The `github` MCP stays
+disabled; enable it and put a read-only fine-grained `GITHUB_TOKEN` in
+`devbox/.env` when needed.
+
+`opencode debug config` prints the Postgres URL including its password. Treat
+its output as secret and redact it before sharing.
+
+### Browser and screenshots
+
+The agent has no host display and no host browser. chrome-devtools runs headless
+Chromium for browsing, screenshots, Lighthouse, and performance audits. Testbox
+containers have no browser.
+
+Headless is not blind: the browser tools return screenshots, accessibility
+snapshots, DOM, console/network output, and Lighthouse results to the agent. The
+configured model accepts image attachments. To keep a screenshot for yourself,
+write it into the project (for example `.labpc/screenshots/…`); `design-review`
+does this by default.
+
+You can also attach your own images:
+
+```bash
+opencode run -f shot.png "match this layout"
+```
+
+In the TUI, paste an image or PDF into the prompt; unsupported files are
+rejected.
+
+### Live Chromium: you drive, the agent guides
+
+To show live Chromium actions, run Chrome on the host and let the agent attach
+over CDP. The app can be a testbox app (`http://127.0.0.1:8081`) or a host dev
+server.
+
+```bash
+CHROME_DEBUG_BIND=0.0.0.0 ./tools/chrome-live.sh   # container-reachable CDP
+# then in devbox/.env:
+#   CHROME_DEBUG_URL=http://host.containers.internal:9222
+./install.sh                           # recreate the agent with the new env
+```
+
+Verify from the agent, then drive the browser yourself:
+
+```bash
+podman exec devbox-agent curl -fsS http://host.containers.internal:9222/json/version
+```
+
+With `CHROME_DEBUG_URL` set, chrome-devtools attaches to your tabs; the wrapper
+resolves `host.containers.internal` to its IP because Chrome rejects hostname
+`Host` headers. Unset it and re-run `./install.sh` to return to headless.
+Security: use a dedicated profile and restrict port 9222 to the podman subnet;
+CDP grants full control of that browser. The helper binds loopback by default;
+`CHROME_DEBUG_BIND=0.0.0.0` is what makes it reachable from the container.
+
 ## Self-test
 
 ```bash

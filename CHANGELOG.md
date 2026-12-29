@@ -6,6 +6,17 @@ Keep a Changelog; versions use semantic versioning.
 ## [Unreleased]
 
 ### Added
+- Read-only subagents (`explore-nav`, `reviewer`, `verifier`, `design-review`)
+  in `devbox/agents/`, installed into the config volume.
+- Native LSP configuration for TypeScript, Python, and Bash, with the language
+  servers baked into the image.
+- Chromium browser MCP enabled (chrome-devtools); Playwright/Firefox removed.
+  The `github` MCP (read-only PAT) stays disabled.
+- Chromium live-attach via `CHROME_DEBUG_URL` and `tools/chrome-live.sh`.
+- Parallel and background subagents enabled, so the primary agent can dispatch
+  independent work concurrently.
+- `design-review` saves screenshots into the project; docs cover image paste,
+  headless browser output, and the no-host-browser boundary.
 - File + journald installer logging with configurable level, destination,
   rotation, and secret scrubbing (`lib/lifecycle.sh`).
 - JSONL audit trail (mutations, no secret values) at `~/.local/state/labpc/logs/`.
@@ -19,6 +30,10 @@ Keep a Changelog; versions use semantic versioning.
 - `tools/selftest.sh` for logging and push-guard self-tests.
 
 ### Changed
+- `setup-laptop.sh` installs `devbox/agents/` and accepts `--agents-dir`.
+- Destructive shell and database commands now prompt; remote writes stay denied.
+- `tools/resolve-versions.sh` pins the LSP versions.
+- Removed the dead `graphify` plugin; `caveman` now defaults to off.
 - Postgres volume mount keyed by layout: fresh/18+ uses
   `/var/lib/postgresql`; legacy volumes (<18) stay on `/var/lib/postgresql/data`
   with major pinning.
@@ -35,6 +50,9 @@ Keep a Changelog; versions use semantic versioning.
 - Default devbox model is `openrouter/deepseek/deepseek-v4.1-flash-1017`.
 
 ### Fixed
+- `devbox/opencode.json` used `plugins` (plural), which opencode V1 ignores;
+  switched to `plugin` so caveman and superpowers load. Caveman defaults to
+  off; enable it with `/caveman full`.
 - Fresh installs no longer fail when `postgres:latest` resolves to 18+ (the
   image rejected the legacy `/var/lib/postgresql/data` mount). The layout is
   now detected and the mount/pinned major adapt automatically.

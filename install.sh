@@ -400,6 +400,8 @@ write_env() {
   env_upsert "$dev_env" OPENROUTER_API_KEY "$OPENROUTER_API_KEY"
   env_upsert "$dev_env" MOONSHOT_API_KEY "$MOONSHOT_API_KEY"
   env_upsert "$dev_env" GEMINI_API_KEY "$GEMINI_API_KEY"
+  env_upsert "$dev_env" GITHUB_TOKEN "${GITHUB_TOKEN:-}"
+  env_upsert "$dev_env" CHROME_DEBUG_URL "${CHROME_DEBUG_URL:-}"
 
   env_upsert "$dev_env" LABPC_LOG_LEVEL "${LABPC_LOG_LEVEL:-info}"
   env_upsert "$dev_env" LABPC_LOG_DEST "${LABPC_LOG_DEST:-file}"
@@ -442,7 +444,7 @@ cfg = json.load(open(base, encoding='utf-8'))
 skills = cfg.setdefault('skills', [])
 if '/opt/opencode/extras/skills' not in skills:
     skills.append('/opt/opencode/extras/skills')
-plugins = cfg.setdefault('plugins', [])
+plugins = cfg.setdefault('plugin', [])
 pdir = os.path.join(extras, 'plugins')
 if os.path.isdir(pdir):
     for name in sorted(os.listdir(pdir)):

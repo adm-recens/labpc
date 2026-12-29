@@ -121,4 +121,90 @@ else
   ok "guard hook not found (skipped)"
 fi
 
+# ---- opencode config ----
+echo "=== opencode config ==="
+python3 - "$SCRIPT_DIR/devbox/opencode.json" <<'PY' || fail "opencode config checks failed"
+import json, sys
+cfg = json.load(open(sys.argv[1], encoding='utf-8'))
+assert 'plugin' in cfg and 'plugins' not in cfg, "use V1 'plugin' key, not 'plugins'"
+assert cfg.get('lsp'), "lsp servers must be configured"
+servers = cfg.get('mcp', {}).get('servers', {})
+assert 'github' in servers, "github MCP entry missing"
+assert servers['github'].get('enabled') is False, "github MCP must default disabled"
+assert 'playwright' not in servers, "playwright must not be configured (Chromium only)"
+assert servers['chrome-devtools'].get('enabled', True) is True, "chrome-devtools must be enabled"
+bash = cfg.get('permission', {}).get('bash', {})
+assert bash.get('*git push*') == 'deny', "remote push must be denied"
+assert bash.get('*rm -rf*') == 'ask', "destructive rm must ask"
+PY
+ok "opencode config OK"
+
+echo "=== lsp tool enabled ==="
+grep -q 'OPENCODE_EXPERIMENTAL_LSP_TOOL=1' "$SCRIPT_DIR/devbox/compose.yaml" || \
+  fail "lsp tool flag missing from compose.yaml"
+ok "lsp tool flag OK"
+
+echo "=== parallel subagents enabled ==="
+grep -q 'OPENCODE_ENABLE_PARALLEL=1' "$SCRIPT_DIR/devbox/compose.yaml" || \
+  fail "parallel flag missing from compose.yaml"
+grep -q 'OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=1' "$SCRIPT_DIR/devbox/compose.yaml" || \
+  fail "background subagent flag missing from compose.yaml"
+ok "parallel subagent flags OK"
+
+echo "=== chromium only ==="
+grep -q 'chrome-devtools-mcp@' "$SCRIPT_DIR/devbox/Containerfile" || \
+  fail "Containerfile must install chrome-devtools-mcp"
+if grep -qi 'playwright' "$SCRIPT_DIR/devbox/Containerfile"; then
+  fail "Containerfile must not install Playwright (Chromium only)"
+fi
+ok "chromium only OK"
+
+echo "=== live browser wiring ==="
+[ -x "$SCRIPT_DIR/devbox/bin/chrome-mcp" ] || fail "chrome-mcp wrapper missing or not executable"
+[ -x "$SCRIPT_DIR/tools/chrome-live.sh" ] || fail "chrome-live.sh missing or not executable"
+python3 - "$SCRIPT_DIR/devbox/opencode.json" <<'PY' || fail "chrome-devtools must use the wrapper"
+import json, sys
+cfg = json.load(open(sys.argv[1], encoding='utf-8'))
+cmd = cfg['mcp']['servers']['chrome-devtools']['command']
+assert cmd == ['/workspace/devbox/bin/chrome-mcp'], cmd
+PY
+grep -q 'CHROME_DEBUG_URL=' "$SCRIPT_DIR/devbox/compose.yaml" || \
+  fail "CHROME_DEBUG_URL missing from compose.yaml"
+ok "live browser wiring OK"
+
+echo "=== chrome-mcp URL rewrite ==="
+_tmp=$(mktemp -d)
+cat > "$_tmp/getent" <<'SH'
+#!/bin/sh
+echo "10.0.0.1 host.containers.internal"
+SH
+cat > "$_tmp/node" <<'SH'
+#!/bin/sh
+printf '%s\n' "$@"
+SH
+chmod +x "$_tmp/getent" "$_tmp/node"
+: > "$_tmp/fake.js"
+_out=$(PATH="$_tmp:$PATH" CHROME_MCP_BIN="$_tmp/fake.js" \
+  CHROME_DEBUG_URL=http://host.containers.internal:9222 \
+  "$SCRIPT_DIR/devbox/bin/chrome-mcp" 2>&1 || true)
+printf '%s' "$_out" | grep -q 'http://10.0.0.1:9222' || {
+  rm -rf "$_tmp"
+  fail "chrome-mcp did not rewrite the hostname to its IP"
+}
+rm -rf "$_tmp"
+ok "chrome-mcp URL rewrite OK"
+
+# ---- subagents ----
+echo "=== subagents ==="
+[ ! -e "$SCRIPT_DIR/.opencode" ] || fail "repo-root .opencode must not exist"
+count=0
+for f in "$SCRIPT_DIR"/devbox/agents/*.md; do
+  [ -f "$f" ] || continue
+  grep -q '^description:' "$f" || fail "$(basename "$f") missing description"
+  grep -q '^mode: subagent' "$f" || fail "$(basename "$f") is not a subagent"
+  count=$((count + 1))
+done
+[ "$count" -gt 0 ] || fail "no subagent markdown found"
+ok "$count subagents OK"
+
 ok "selftest complete"

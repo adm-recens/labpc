@@ -10,11 +10,12 @@ definition.
 |---|---|
 | `Containerfile` | UBI9 + latest LTS Node + opencode + MCPs + skills/plugins |
 | `compose.yaml` | agent + app-postgres + devbox-registry on `labpc-net` |
-| `opencode.json` | base opencode config (skills, plugins, MCPs, model) |
+| `opencode.json` | base opencode config (skills, plugins, MCPs, model, lsp) |
+| `agents/` | read-only subagent markdown installed into the config volume |
 | `opencode-host.sh` | host wrapper installed at `~/.local/bin/opencode` |
-| `bin/app-push` | build/push an app image and keep the last 3 tags |
+| `bin/` | `app-push` and `chrome-mcp` helpers |
 | `skills/` | vendored curated skills and licenses |
-| `plugins/` | caveman, graphify, superpowers plugin |
+| `plugins/` | caveman and superpowers plugin |
 | `extras/` | optional user skills/plugins (gitignored contents) |
 | `.env.example` | config template |
 
@@ -72,6 +73,19 @@ installer merges them into the generated container config. Extra plugins run
 arbitrary code; only use trusted sources.
 
 See `skills/ATTRIBUTION.md` for sources and licenses.
+
+## Agents and optional MCPs
+
+`agents/` defines `explore-nav`, `reviewer`, `verifier`, and `design-review`
+subagents. They install to `~/.config/opencode/agents/` with the config.
+
+opencode V1 reads `plugin` (singular). Language servers
+(`typescript-language-server`, `typescript`, `pyright-langserver`,
+`bash-language-server`) are baked in and mapped under `lsp`. The agent `lsp`
+tool is experimental and enabled with `OPENCODE_EXPERIMENTAL_LSP_TOOL=1`.
+
+Chromium is the browser MCP (chrome-devtools). The `github` MCP is disabled;
+enable it with `"enabled": true` and a read-only `GITHUB_TOKEN`.
 
 ## Services
 

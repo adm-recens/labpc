@@ -27,6 +27,7 @@ emit() {
   printf '%s=%q\n' "DEVBOX_VERSION" "$VERSION"
   printf '%s=%q\n' "OPENCODE_VERSION" "latest"
   printf '%s=%q\n' "MCP_VERSION" "latest"
+  printf '%s=%q\n' "LSP_VERSION" "latest"
   printf '%s=%q\n' "SUPERPOWERS_REF" "$SUPERPOWERS_REF"
   printf '%s=%q\n' "NODE_SETUP" "setup_lts.x"
   printf '%s=%q\n' "NODE_IMAGE" "node:lts-alpine"

@@ -66,7 +66,7 @@ and polls the health path.
   inputs and image metadata.
 - `--locked` builds from the lock; `--update` resolves and rebuilds.
 - Postgres major is pinned to existing `pgdata`; fresh installs use latest
-  stable (19+). The 18+ image uses a versioned `/<major>/docker` subdirectory
+  stable. The 18+ image uses a versioned `/<major>/docker` subdirectory
   within the volume; legacy volumes (17 and earlier, data at the root) are
   detected and kept on their pinned major with the `/var/lib/postgresql/data`
   mount target. Major upgrades require an explicit backup and dump/restore.
@@ -79,6 +79,28 @@ are user-controlled, gitignored, and merged into the generated container
 config by `install.sh` without editing `devbox/opencode.json`.
 
 Extra plugins execute code inside the agent; only add trusted sources.
+
+## Agents and code navigation
+
+opencode runs as V1 (`1.19.6`); use the V1 `plugin`, `permission`, and `agent`
+keys. LSP is disabled unless configured, so `devbox/opencode.json` defines the
+`lsp` servers and the image bakes `typescript-language-server`, `typescript`,
+`pyright`, and `bash-language-server`. The agent-facing `lsp` tool is
+experimental and is enabled with `OPENCODE_EXPERIMENTAL_LSP_TOOL=1`; automatic
+server downloads are disabled with `OPENCODE_DISABLE_LSP_DOWNLOAD=true`.
+
+`devbox/agents/*.md` defines read-only `explore-nav`, `reviewer`, `verifier`,
+and `design-review` subagents. `setup-laptop.sh` copies them into
+`~/.config/opencode/agents/` in the `opencodeconfig` volume.
+
+Chromium is the browser MCP (chrome-devtools). The `github` MCP (remote,
+read-only PAT) stays disabled by default. Chromium can attach to a host Chrome
+via `CHROME_DEBUG_URL`.
+
+Parallel subagents are enabled with `OPENCODE_ENABLE_PARALLEL=1` and
+`OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=1`. The primary agent dispatches
+independent work through the `task` tool with `background=true`; the custom
+subagents are leaves (`task` denied), so they cannot fan out further.
 
 ## Security boundaries
 

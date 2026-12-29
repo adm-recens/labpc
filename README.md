@@ -217,6 +217,24 @@ Maintenance:
 ./gc.sh registry --apply    # retire unpinned registry tags + offline GC
 ```
 
+## Agents and navigation
+
+Read-only subagents (`explore-nav`, `reviewer`, `verifier`, `design-review`)
+install with the config. Navigation uses opencode's native `lsp` tool, backed by
+baked-in TypeScript, Python, and Bash language servers:
+
+```bash
+podman exec devbox-agent opencode agent list
+podman exec devbox-agent sh -c 'cd /workspace && opencode debug lsp symbols install'
+podman exec devbox-agent opencode stats --days 7
+```
+
+Chromium is the browser MCP (chrome-devtools). The read-only `github` MCP is
+disabled; enable it and set a read-only `GITHUB_TOKEN` in `devbox/.env` when
+needed. Chromium can attach to a host Chrome via `CHROME_DEBUG_URL` (see
+`./tools/chrome-live.sh`). Parallel/background subagents are enabled. See
+[docs/runbook.md](docs/runbook.md).
+
 ## Testbox
 
 ```bash
@@ -280,7 +298,8 @@ Lifecycle engines (normally called by `install.sh`):
 - Only `testbox-<app>` publishes an explicit LAN port.
 - `devbox/.env`, `testbox/.env`, and app env files are `0600`.
 - Installer/audit logs are `0700`/`0600` and secrets are scrubbed.
-- Push from the host; the agent cannot push.
+- Push from the host; the agent cannot push. The optional GitHub MCP is
+  disabled and must use a read-only PAT.
 
 Read [docs/security.md](docs/security.md), including the accepted risks, before
 granting the agent access to the socket.
@@ -314,7 +333,8 @@ lib/{lifecycle,platform}.sh
 tools/{resolve-versions,vendor-update,git-setup,selftest,release}.sh
 .githooks/pre-push
 devbox/    Containerfile compose.yaml compose.file-logs.yaml opencode.json
-           opencode-host.sh bin/app-push skills/ plugins/ extras/ .env.example
+           agents/ opencode-host.sh bin/{app-push,chrome-mcp} skills/ plugins/
+           extras/ .env.example
 testbox/   Containerfile compose.yaml compose.file-logs.yaml app/ apps/ .env.example
 docs/      architecture.md runbook.md troubleshooting.md security.md
            app-build-deploy-guide.md operations/git-push-setup.md
@@ -340,7 +360,8 @@ docs/archive/   historical material (not part of the product)
 ```bash
 bash tools/selftest.sh
 bash -n install.sh setup-laptop.sh setup-testbox.sh uninstall.sh \
-  lib/lifecycle.sh lib/platform.sh tools/git-setup.sh tools/selftest.sh
+  lib/lifecycle.sh lib/platform.sh tools/git-setup.sh tools/selftest.sh \
+  tools/chrome-live.sh devbox/bin/chrome-mcp
 python3 -m json.tool devbox/opencode.json >/dev/null
 git diff --check
 ```

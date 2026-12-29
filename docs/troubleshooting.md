@@ -64,6 +64,48 @@ podman exec -i app-postgres psql -U "$PG_USER" -d postgres < /tmp/labpc-pg.sql
 Chrome-for-Testing downloads once on first browser use and is cached in the
 `opencodecache` volume. Confirm outbound HTTPS from the agent.
 
+## Plugins do not load
+
+opencode V1 reads `plugin` (singular), not `plugins`. Check the resolved config:
+
+```bash
+podman exec devbox-agent opencode debug config | grep -A3 '"plugin"'
+```
+
+If it is empty, fix `devbox/opencode.json` and rerun `./install.sh`.
+
+## LSP returns no symbols
+
+LSP is disabled unless the `lsp` block exists in `devbox/opencode.json`. The
+agent-facing `lsp` tool is experimental and needs
+`OPENCODE_EXPERIMENTAL_LSP_TOOL=1` in the container environment. Check the
+binaries and config:
+
+```bash
+podman exec devbox-agent sh -c 'command -v typescript-language-server pyright-langserver bash-language-server'
+podman exec devbox-agent opencode debug config | grep -A3 '"lsp"'
+```
+
+Rebuild with `./install.sh --update-packages` after changing the Containerfile.
+
+## Agent cannot see my Chromium browser
+
+Live Chromium mode needs `CHROME_DEBUG_URL` in `devbox/.env` and a re-run of
+`./install.sh`. From the agent:
+
+```bash
+podman exec devbox-agent curl -fsS http://host.containers.internal:9222/json/version
+```
+
+If that fails, Chrome is not listening on a reachable address. Start it with
+`CHROME_DEBUG_BIND=0.0.0.0 ./tools/chrome-live.sh`, allow the port from the
+podman subnet, and use a dedicated profile.
+
+## `opencode debug config` shows credentials
+
+That command resolves environment values, including the Postgres URL. Do not
+paste its output into issues or logs without redacting the password.
+
 ## Sampleapp health fails
 
 ```bash

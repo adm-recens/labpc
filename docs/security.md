@@ -31,6 +31,25 @@ Do not run untrusted plugins, skills, or project code in this agent.
 - `.state/` and generated config are 0700 / 0600.
 - Audit logs are same-user `0600` — tamper-evident by convention, not
   cryptographically signed.
+- `GITHUB_TOKEN` is a read-only fine-grained PAT for the optional `github` MCP.
+  The server is disabled by default. V1 does not gate MCP tools through the
+  `permission` map, so the PAT's scope is the only write boundary: never grant
+  write access.
+- `opencode debug config` prints the Postgres URL with credentials. Treat that
+  output as secret and redact it before sharing.
+
+## Agent permissions
+
+- Remote shell writes are denied: `*git push*`, `*gh pr create*`, `*gh release*`.
+- These patterns do not cover MCP tools. Keep optional MCPs disabled or
+  read-only (GitHub PAT scope); there is no config-level tool deny in V1.
+- The patterns are a speed bump, not a sandbox: shell access can bypass them
+  (for example `git -c … push`, lowercase SQL). The real controls are the
+  missing host credentials and the disabled GitHub MCP.
+- Destructive commands prompt: `rm -rf`, `git reset --hard`, `git clean`,
+  `podman system/volume rm/image prune`, `DROP TABLE/DATABASE`, `TRUNCATE`.
+- Read-only subagents (`explore-nav`, `reviewer`) cannot edit or run shell;
+  `verifier` and `design-review` may run commands but cannot edit.
 
 ## Network exposure
 
@@ -49,6 +68,11 @@ Do not run untrusted plugins, skills, or project code in this agent.
 - Testbox apps run as non-root where the image supports it; uploads volumes are
   chowned to the declared container UID/GID.
 - Podman images are pulled by immutable tag from the loopback registry.
+- Browser automation runs headless inside the agent (chrome-devtools Chromium);
+  the host browser and display are not mounted. Chromium can opt in to a host
+  Chrome CDP port via `CHROME_DEBUG_URL`: `tools/chrome-live.sh` binds loopback
+  by default, use a dedicated profile, restrict the port to the podman subnet,
+  and unset it when done.
 
 ## Host packages
 
@@ -64,6 +88,8 @@ LabPC host:
 - The agent has the host user's rootless-Podman authority via the socket mount
   and `label=disable`. Compromise of the agent equals compromise of the user's
   container storage.
+- Vendored plugins (caveman, superpowers) run inside the agent; only use
+  trusted image builds and extras.
 - The DB password appears briefly in `ps` during `podman exec … -v tpass=…`
   while databases are created (`ensure_db` in `setup-testbox.sh`). This is a
   single-user host and the exposure is momentary.
@@ -74,3 +100,5 @@ LabPC host:
   intended convenience.
 - `.env` files are sourced as shell; they are 0600 and owned by the same
   user. Do not grant write to other users.
+- The optional GitHub MCP uses a PAT in `devbox/.env`. Keep it read-only; a
+  leaked token should still be rotated.

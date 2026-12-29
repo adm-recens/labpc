@@ -18,6 +18,7 @@ ASSUME_YES=0
 FORCE=0
 VERSION_FILE=""
 CONFIG_FILE=""
+AGENTS_DIR="$SCRIPT_DIR/devbox/agents"
 DEVBOX_VERSION="$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
 
 usage() {
@@ -33,6 +34,7 @@ Build the devbox image and start agent + app-postgres + registry.
   --purge-data        remove all devbox volumes (wipes DB, registry, sessions)
   --version-file F    source build versions from F
   --config-file F     opencode.json to install (default devbox/opencode.json)
+  --agents-dir D      subagent markdown to install (default devbox/agents)
   --yes               non-interactive confirmation for destructive flags
   --force             required with --yes --purge-data
   -h, --help          show this help
@@ -48,6 +50,7 @@ while [ "$#" -gt 0 ]; do
     --purge-data) PURGE_DATA=1; shift ;;
     --version-file) VERSION_FILE="${2:?}"; shift 2 ;;
     --config-file) CONFIG_FILE="${2:?}"; shift 2 ;;
+    --agents-dir) AGENTS_DIR="${2:?}"; shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -106,6 +109,7 @@ DEVBOX_GID="$(id -g)"
 
 OPENCODE_VERSION="${OPENCODE_VERSION:-latest}"
 MCP_VERSION="${MCP_VERSION:-latest}"
+LSP_VERSION="${LSP_VERSION:-latest}"
 SUPERPOWERS_REF="${SUPERPOWERS_REF:-main}"
 NODE_SETUP="${NODE_SETUP:-setup_lts.x}"
 BASE_IMAGE="${BASE_IMAGE:-registry.access.redhat.com/ubi9/ubi:latest}"
@@ -208,6 +212,7 @@ BUILD_ARGS=(
   --build-arg DEVBOX_GID="$DEVBOX_GID"
   --build-arg OPENCODE_VERSION="$OPENCODE_VERSION"
   --build-arg MCP_VERSION="$MCP_VERSION"
+  --build-arg LSP_VERSION="$LSP_VERSION"
   --build-arg SUPERPOWERS_REF="$SUPERPOWERS_REF"
   --build-arg DEVBOX_VERSION="$DEVBOX_VERSION"
 )
@@ -264,6 +269,13 @@ log "installing opencode config"
 podman exec devbox-agent mkdir -p /home/devbox/.config/opencode
 podman exec -i devbox-agent sh -c 'cat > /home/devbox/.config/opencode/opencode.json' < "$CONFIG_FILE"
 
+if [ -d "$AGENTS_DIR" ]; then
+  log "installing opencode subagents"
+  podman exec devbox-agent mkdir -p /home/devbox/.config/opencode/agents
+  tar -C "$AGENTS_DIR" -cf - . | \
+    podman exec -i devbox-agent tar -C /home/devbox/.config/opencode/agents -xf -
+fi
+
 WRAPPER_SRC="$SCRIPT_DIR/devbox/opencode-host.sh"
 WRAPPER_DEST="$HOME/.local/bin/opencode"
 chmod +x "$WRAPPER_SRC"
@@ -281,6 +293,7 @@ chmod 700 "$SCRIPT_DIR/.state"
   printf 'DEVBOX_VERSION=%q\n' "$DEVBOX_VERSION"
   printf 'OPENCODE_VERSION=%q\n' "$OPENCODE_VERSION"
   printf 'MCP_VERSION=%q\n' "$MCP_VERSION"
+  printf 'LSP_VERSION=%q\n' "$LSP_VERSION"
   printf 'SUPERPOWERS_REF=%q\n' "$SUPERPOWERS_REF"
   printf 'NODE_SETUP=%q\n' "$NODE_SETUP"
   printf 'BASE_IMAGE=%q\n' "$BASE_IMAGE"

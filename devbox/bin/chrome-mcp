@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# chrome-mcp — run chrome-devtools-mcp.
+# With CHROME_DEBUG_URL set (e.g. http://host.containers.internal:9222), attach
+# to a Chrome the human is driving. Otherwise launch an isolated headless one.
+set -euo pipefail
+
+BIN="${CHROME_MCP_BIN:-/opt/opencode/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js}"
+[ -f "$BIN" ] || { echo "chrome-devtools-mcp missing: $BIN" >&2; exit 1; }
+
+args=(--no-usage-statistics)
+url="${CHROME_DEBUG_URL:-}"
+if [ -n "$url" ]; then
+  rest="${url#*://}"
+  host="${rest%%:*}"
+  case "$host" in
+    host.containers.internal|host.docker.internal)
+      ip="$(getent hosts "$host" | awk 'NR==1{print $1}')"
+      [ -n "$ip" ] || { echo "cannot resolve $host" >&2; exit 1; }
+      url="${url%%://*}://${ip}:${rest#*:}"
+      ;;
+  esac
+  args+=(--browserUrl "$url")
+else
+  args+=(--headless)
+fi
+
+exec node "$BIN" "${args[@]}" "$@"
