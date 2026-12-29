@@ -45,6 +45,9 @@ Keep a Changelog; versions use semantic versioning.
 - `tools/git-setup.sh` readiness checks no longer invert success and failure
   (the push wrapper and pre-push hook now allow valid pushes and block
   incomplete signing config).
+- `tools/git-setup.sh init` prompts render on the terminal directly and a
+  `--yes` mode configures signing, hooks, and remote without prompting; GPG
+  listing is non-interactive.
 
 ## [0.1.0] - 2026-12-28
 

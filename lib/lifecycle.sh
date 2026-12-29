@@ -205,14 +205,42 @@ require_host() {
   [ "$(id -u)" -ne 0 ] || die "run as your normal user, not root"
 }
 
+_labpc_tty() { [ -r /dev/tty ] && [ -w /dev/tty ]; }
+
+_labpc_prompt() { # $1=text
+  if _labpc_tty; then
+    printf '%s' "$1" >/dev/tty
+  else
+    printf '%s' "$1" >&2
+  fi
+}
+
+_labpc_read() { # $1=secret -> reads one line from the terminal
+  local reply=""
+  if _labpc_tty; then
+    if [ "${1:-}" = "secret" ]; then
+      IFS= read -rs reply </dev/tty || reply=""
+    else
+      IFS= read -r reply </dev/tty || reply=""
+    fi
+  else
+    if [ "${1:-}" = "secret" ]; then
+      IFS= read -rs reply || reply=""
+    else
+      IFS= read -r reply || reply=""
+    fi
+  fi
+  printf '%s' "$reply"
+}
+
 prompt_value() { # $1=label $2=default
   local label="$1" default="${2:-}" value
   if [ -n "$default" ]; then
-    printf '%s [%s]: ' "$label" "$default" >&2
+    _labpc_prompt "$label [$default]: "
   else
-    printf '%s: ' "$label" >&2
+    _labpc_prompt "$label: "
   fi
-  IFS= read -r value || value=""
+  value="$(_labpc_read)"
   value="${value:-$default}"
   value="${value//$'\r'/}"
   value="${value//$'\n'/ }"
@@ -221,9 +249,9 @@ prompt_value() { # $1=label $2=default
 
 prompt_secret() { # $1=label
   local label="$1" value
-  printf '%s: ' "$label" >&2
-  IFS= read -rs value || value=""
-  printf '\n' >&2
+  _labpc_prompt "$label: "
+  value="$(_labpc_read secret)"
+  _labpc_prompt $'\n'
   value="${value//$'\r'/}"
   value="${value//$'\n'/}"
   printf '%s' "$value"
@@ -232,8 +260,8 @@ prompt_secret() { # $1=label
 ask_yes_no() { # $1=label $2=default(y/n)
   local label="$1" default="${2:-y}" answer suffix
   [ "$default" = "y" ] && suffix="[Y/n]" || suffix="[y/N]"
-  printf '%s %s ' "$label" "$suffix" >&2
-  IFS= read -r answer || answer=""
+  _labpc_prompt "$label $suffix "
+  answer="$(_labpc_read)"
   answer="${answer:-$default}"
   case "$answer" in
     y|Y|yes|YES) return 0 ;;
@@ -244,8 +272,8 @@ ask_yes_no() { # $1=label $2=default(y/n)
 confirm_word() { # $1=word $2=message
   local word="$1" answer
   local msg="${2:-Type $word to continue}"
-  printf '%s: ' "$msg" >&2
-  IFS= read -r answer || answer=""
+  _labpc_prompt "$msg: "
+  answer="$(_labpc_read)"
   [ "$answer" = "$word" ]
 }
 
