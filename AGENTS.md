@@ -6,6 +6,12 @@ It is **not** a ProDesk/PROD deployment repository.
 
 ## Rules
 
+- The user is the sole authority for remote Git operations. Never run
+  `git push`, `gh pr create`, `gh release`, or any command that writes to a
+  remote unless the user explicitly asks in the current message. Prefer
+  printing the exact command. Local commits only when explicitly asked;
+  never sign, rebase, or tag without instruction. If SSH/GPG signing is not
+  configured, stop and point to `tools/git-setup.sh check`.
 - Verify before writing: docs, live registry, JSON schema. A wrong config is
   worse than a slow config.
 - Plan → verify → execute. Ask when ambiguous; do not guess.
@@ -34,10 +40,11 @@ It is **not** a ProDesk/PROD deployment repository.
 README.md  LICENSE  VERSION  CHANGELOG.md
 install.sh  uninstall.sh  gc.sh
 lib/{lifecycle,platform}.sh
-tools/{resolve-versions,vendor-update}.sh
-devbox/    Containerfile compose.yaml opencode.json host wrapper app-push
-           skills/ plugins/ extras/ .env.example
-testbox/   Containerfile compose.yaml app/ apps/.env.example .env.example
+tools/{resolve-versions,vendor-update,git-setup,selftest}.sh
+.githooks/ pre-push
+devbox/    Containerfile compose.yaml compose.file-logs.yaml opencode.json
+           host wrapper app-push skills/ plugins/ extras/ .env.example
+testbox/   Containerfile compose.yaml compose.file-logs.yaml app/ apps/.env.example .env.example
 docs/      architecture.md runbook.md troubleshooting.md security.md
            app-build-deploy-guide.md operations/git-push-setup.md
 docs/archive/   prodesk/ farmerapp/ dev-history/   (historical, excluded)
@@ -51,6 +58,7 @@ docs/archive/   prodesk/ farmerapp/ dev-history/   (historical, excluded)
 ./install.sh --update            # latest packages + skills
 ./install.sh --versions
 ./install.sh --locked
+./tools/git-setup.sh init|check|verify|push
 ./setup-testbox.sh --project sampleapp
 ./uninstall.sh [--purge]
 ```
@@ -75,5 +83,7 @@ docs/archive/   prodesk/ farmerapp/ dev-history/   (historical, excluded)
 
 - Conventional commit messages; verify `git status`/`git diff` before commit.
 - LF enforced by `.gitattributes`; `.env` files are gitignored.
-- Push from the host; the agent has no SSH key. See
-  `docs/operations/git-push-setup.md`.
+- Push from the host; the agent has no SSH key and `*git push*` is denied.
+  When enabled by `tools/git-setup.sh init`, `.githooks/pre-push` requires an
+  explicit confirmation token. Use `tools/git-setup.sh push`.
+  See `docs/operations/git-push-setup.md`.

@@ -22,6 +22,11 @@ UPDATE_SKILLS=0
 EXTRA_SKILLS=""
 EXTRA_PLUGINS=""
 SKIP_VERIFY=0
+GIT_SETUP=0
+NO_GIT_SETUP=0
+_FLAG_LOG_LEVEL=""
+_FLAG_LOG_DEST=""
+_FLAG_NO_AUDIT=0
 
 usage() {
   cat <<EOF
@@ -47,6 +52,11 @@ Usage: ./install.sh [options]
   --extra-plugins DIR   copy extra plugins into devbox/extras/plugins
   --skip-verify         skip post-install checks
   --force               allow destructive non-interactive actions
+  --log-level quiet|info|debug (default info)
+  --log-dest  file|journald|both|off (default file)
+  --no-audit            disable audit trail
+  --git-setup           configure GitHub SSH + GPG signing
+  --no-git-setup        skip git setup even if interactive
   --version             print installer version
   -h, --help            show this help
 EOF
@@ -72,6 +82,11 @@ while [ "$#" -gt 0 ]; do
     --extra-plugins) EXTRA_PLUGINS="${2:?}"; shift 2 ;;
     --skip-verify) SKIP_VERIFY=1; shift ;;
     --force) FORCE=1; shift ;;
+    --log-level) _FLAG_LOG_LEVEL="${2:?}"; shift 2 ;;
+    --log-dest) _FLAG_LOG_DEST="${2:?}"; shift 2 ;;
+    --no-audit) _FLAG_NO_AUDIT=1; shift ;;
+    --git-setup) GIT_SETUP=1; shift ;;
+    --no-git-setup) NO_GIT_SETUP=1; shift ;;
     --version) echo "LabPC $VERSION"; exit 0 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
@@ -171,6 +186,18 @@ EOF
 
 detect_mode
 
+load_env_file "$REPO_DIR/devbox/.env"
+load_env_file "$REPO_DIR/testbox/.env"
+
+[ -n "$_FLAG_LOG_LEVEL" ] && LABPC_LOG_LEVEL="$_FLAG_LOG_LEVEL"
+[ -n "$_FLAG_LOG_DEST" ] && LABPC_LOG_DEST="$_FLAG_LOG_DEST"
+[ "$_FLAG_NO_AUDIT" = 1 ] && LABPC_AUDIT=0
+_LABPC_LOG_DIR_CFG="${LABPC_LOG_DIR:-}"
+
+labpc_log_init
+trap 'rc=$?; audit install.end status=$rc; _labpc_tmpfile_cleanup' EXIT
+audit install.start mode="$MODE" version="$VERSION" tty="$([ -t 0 ] && echo 1 || echo 0)"
+
 if [ "$MODE" != "verify" ]; then
   if [ "$DRY_RUN" = 1 ]; then
     platform_detect
@@ -182,9 +209,6 @@ if [ "$MODE" != "verify" ]; then
     platform_check_podman
   fi
 fi
-
-load_env_file "$REPO_DIR/devbox/.env"
-load_env_file "$REPO_DIR/testbox/.env"
 
 PG_USER="${PG_USER:-devbox}"
 PG_PASSWORD="${PG_PASSWORD:-}"
@@ -221,23 +245,27 @@ if [ "$MODE" != "verify" ]; then
     fi
     PG_PASSWORD="$(gen_secret)"
     ok "generated a new Postgres password"
+    audit secret.generate name=PG_PASSWORD
   elif [ "$PG_PASSWORD" = "devpass" ]; then
     if [ "$pgdata_exists" = 1 ] && [ "$MODE" != "clean" ]; then
       warn "using legacy devpass with existing pgdata; rotate it manually when convenient"
     else
       PG_PASSWORD="$(gen_secret)"
       ok "generated a new Postgres password"
+      audit secret.generate name=PG_PASSWORD
     fi
   fi
 
   if [ -z "$SAMPLEAPP_DB_PASSWORD" ] || [ "$SAMPLEAPP_DB_PASSWORD" = "CHANGE_ME_generate_me" ]; then
     SAMPLEAPP_DB_PASSWORD="$(gen_secret)"
+    audit secret.generate name=SAMPLEAPP_DB_PASSWORD
   fi
 
   # Provider keys: reuse host auth.json when available, otherwise keep env/prompt.
   if [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
     _keys="$(mktemp)"
     chmod 600 "$_keys"
+    _LABPC_TMPFILES+=("$_keys")
     if detect_auth_keys >"$_keys" 2>/dev/null; then
       if ask_yes_no "Reuse provider keys from host opencode auth?" y; then
         while IFS='=' read -r k v; do
@@ -269,6 +297,22 @@ if [ "$MODE" != "verify" ]; then
   if [ "$ASSUME_YES" != 1 ] && [ -t 0 ] && [ "$NO_TESTBOX" != 1 ]; then
     SAMPLEAPP_HOST_PORT="$(prompt_value "sampleapp host port" "$SAMPLEAPP_HOST_PORT")"
   fi
+
+  if [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
+    log "logging profile: quiet( errors), info(recommended), debug( commands)"
+    _level="$(prompt_value "Log level" "${LABPC_LOG_LEVEL:-info}")"
+    case "$_level" in quiet|info|debug) LABPC_LOG_LEVEL="$_level" ;; *) warn "invalid; using info"; LABPC_LOG_LEVEL=info ;; esac
+    _dest="$(prompt_value "Log destination (file|journald|both|off)" "${LABPC_LOG_DEST:-file}")"
+    case "$_dest" in file|journald|both|off) LABPC_LOG_DEST="$_dest" ;; *) warn "invalid; using file"; LABPC_LOG_DEST=file ;; esac
+    _audit_default="n"; [ "${LABPC_AUDIT:-1}" = 1 ] && _audit_default="y"
+    if ask_yes_no "Enable audit trail?" "$_audit_default"; then
+      LABPC_AUDIT=1
+    else
+      LABPC_AUDIT=0
+    fi
+    labpc_log_init
+  fi
+
   [[ "$PG_USER" =~ ^[a-z_][a-z0-9_]*$ ]] || die "invalid PG_USER"
   [[ "$PG_DB" =~ ^[a-z_][a-z0-9_]*$ ]] || die "invalid PG_DB"
   [[ "$REGISTRY_PORT" =~ ^[0-9]+$ ]] || die "invalid REGISTRY_PORT"
@@ -357,6 +401,16 @@ write_env() {
   env_upsert "$dev_env" MOONSHOT_API_KEY "$MOONSHOT_API_KEY"
   env_upsert "$dev_env" GEMINI_API_KEY "$GEMINI_API_KEY"
 
+  env_upsert "$dev_env" LABPC_LOG_LEVEL "${LABPC_LOG_LEVEL:-info}"
+  env_upsert "$dev_env" LABPC_LOG_DEST "${LABPC_LOG_DEST:-file}"
+  env_upsert "$dev_env" LABPC_LOG_DIR "${_LABPC_LOG_DIR_CFG:-}"
+  env_upsert "$dev_env" LABPC_AUDIT "${LABPC_AUDIT:-1}"
+  env_upsert "$dev_env" LABPC_LOG_MAX_SIZE "${LABPC_LOG_MAX_SIZE:-1M}"
+  env_upsert "$dev_env" LABPC_LOG_MAX_FILES "${LABPC_LOG_MAX_FILES:-3}"
+  env_upsert "$dev_env" LABPC_CONTAINER_LOG "${LABPC_CONTAINER_LOG:-journald}"
+  env_upsert "$dev_env" LABPC_CONTAINER_LOG_MAX_SIZE "${LABPC_CONTAINER_LOG_MAX_SIZE:-10m}"
+  env_upsert "$dev_env" LABPC_CONTAINER_LOG_MAX_FILES "${LABPC_CONTAINER_LOG_MAX_FILES:-3}"
+
   env_upsert "$tb_env" TESTBOX_PROJECTS "sampleapp"
   env_upsert "$tb_env" REGISTRY_PORT "$REGISTRY_PORT"
   env_upsert "$tb_env" SAMPLEAPP_IMAGE "testbox-sampleapp:latest"
@@ -379,7 +433,8 @@ write_env() {
 
 generate_config() {
   local base="$REPO_DIR/devbox/opencode.json" out="$REPO_DIR/.state/opencode.generated.json"
-  mkdir -p "$REPO_DIR/.state"
+  install -d -m 700 "$REPO_DIR/.state"
+  chmod 700 "$REPO_DIR/.state"
   python3 - "$base" "$REPO_DIR/devbox/extras" "$out" <<'PY'
 import json, os, sys
 base, extras, out = sys.argv[1:4]
@@ -396,6 +451,7 @@ if os.path.isdir(pdir):
             if p not in plugins:
                 plugins.append(p)
 json.dump(cfg, open(out, 'w', encoding='utf-8'), indent=2)
+os.chmod(out, 0o600)
 print(out)
 PY
 }
@@ -459,6 +515,16 @@ if [ "$SKIP_VERIFY" != 1 ]; then
     curl -fsS --max-time 5 "http://127.0.0.1:${SAMPLEAPP_HOST_PORT}/health" >/dev/null || die "sampleapp health check failed"
   fi
   ok "verification passed"
+fi
+
+if [ "$GIT_SETUP" = 1 ] && [ ! -t 0 ]; then
+  warn "--git-setup requires an interactive terminal; skipping"
+  GIT_SETUP=0
+fi
+if [ "$GIT_SETUP" = 1 ] || { [ "$NO_GIT_SETUP" != 1 ] && [ "$ASSUME_YES" != 1 ] && [ -t 0 ] && ask_yes_no "Configure GitHub SSH + GPG signing now?" n; }; then
+  if [ -x "$REPO_DIR/tools/git-setup.sh" ]; then
+    "$REPO_DIR/tools/git-setup.sh" init || warn "git setup completed with issues"
+  fi
 fi
 
 ok "LabPC ${VERSION} ready."

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# LabPC push guard — user must explicitly confirm every push.
+set -euo pipefail
+
+guard_msg() {
+  cat >&2 <<'EOF'
+push blocked by LabPC. Use the explicit wrapper:
+
+    ./tools/git-setup.sh push
+
+Or run a raw push with explicit confirmation:
+
+    LABPC_PUSH_CONFIRM=1 git push
+
+EOF
+  exit 1
+}
+
+[ "${LABPC_PUSH_CONFIRM:-0}" = 1 ] || guard_msg
+
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -x "$SCRIPT_DIR/tools/git-setup.sh" ]; then
+  "$SCRIPT_DIR/tools/git-setup.sh" check --quiet || {
+    printf 'push blocked: signing or SSH not ready. Run tools/git-setup.sh init.\n' >&2
+    exit 1
+  }
+fi
+
+exit 0

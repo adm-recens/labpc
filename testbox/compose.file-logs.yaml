@@ -1,0 +1,8 @@
+# LabPC testbox container log override — applied only when LABPC_CONTAINER_LOG=json-file.
+services:
+  testbox-sampleapp:
+    logging:
+      driver: json-file
+      options:
+        max-size: "${LABPC_CONTAINER_LOG_MAX_SIZE:-10m}"
+        max-file: "${LABPC_CONTAINER_LOG_MAX_FILES:-3}"

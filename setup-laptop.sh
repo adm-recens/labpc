@@ -77,6 +77,9 @@ if [ -n "$VERSION_FILE" ]; then
   set +a
 fi
 
+labpc_log_init
+audit devbox.build.start
+
 platform_ensure_base_deps
 platform_ensure_compose
 platform_check_subuid
@@ -109,27 +112,46 @@ BASE_IMAGE="${BASE_IMAGE:-registry.access.redhat.com/ubi9/ubi:latest}"
 NODE_IMAGE="${NODE_IMAGE:-node:lts-alpine}"
 REGISTRY_IMAGE="${REGISTRY_IMAGE:-docker.io/library/registry:latest}"
 
+PG_VOLUME_TARGET="/var/lib/postgresql"
 if podman volume exists devbox_pgdata >/dev/null 2>&1; then
   _mp="$(podman volume inspect -f '{{.Mountpoint}}' devbox_pgdata 2>/dev/null || true)"
-  _ver="$(cat "$_mp/PG_VERSION" 2>/dev/null || true)"
-  if [ -n "$_ver" ]; then
+  _major=""
+  if [ -n "$_mp" ]; then
+    for _f in "$_mp"/*/docker/PG_VERSION; do
+      [ -f "$_f" ] || continue
+      _major="$(cat "$_f")"; break
+    done
+    if [ -z "$_major" ] && [ -f "$_mp/data/PG_VERSION" ]; then
+      _major="$(cat "$_mp/data/PG_VERSION")"
+    fi
+    if [ -z "$_major" ] && [ -f "$_mp/PG_VERSION" ]; then
+      _major="$(cat "$_mp/PG_VERSION")"
+      PG_VOLUME_TARGET="/var/lib/postgresql/data"
+    fi
+  fi
+  _major="${_major%%.*}"
+  if [ -n "$_major" ]; then
     case "${PG_IMAGE:-}" in
-      ""|*:latest|*":$_ver")
-        PG_IMAGE="docker.io/library/postgres:$_ver"
-        log "existing pgdata detected; pinning Postgres major $_ver"
+      ""|*:latest|*":$_major")
+        PG_IMAGE="docker.io/library/postgres:$_major"
+        log "existing pgdata detected (target=${PG_VOLUME_TARGET}); pinning Postgres major $_major"
         ;;
       *)
         if [ "${ALLOW_PG_MAJOR_CHANGE:-0}" = "1" ]; then
-          warn "ALLOW_PG_MAJOR_CHANGE=1: using $PG_IMAGE with pgdata major $_ver"
+          warn "ALLOW_PG_MAJOR_CHANGE=1: using $PG_IMAGE with pgdata major $_major"
         else
-          warn "pgdata is $_ver; ignoring $PG_IMAGE (set ALLOW_PG_MAJOR_CHANGE=1 to override)"
-          PG_IMAGE="docker.io/library/postgres:$_ver"
+          warn "pgdata is $_major; ignoring $PG_IMAGE (set ALLOW_PG_MAJOR_CHANGE=1 to override)"
+          PG_IMAGE="docker.io/library/postgres:$_major"
         fi
         ;;
     esac
   fi
 fi
 PG_IMAGE="${PG_IMAGE:-docker.io/library/postgres:latest}"
+if [ -n "${_major:-}" ]; then
+  audit pg.pin "major=${_major}" "target=${PG_VOLUME_TARGET}" "image=${PG_IMAGE}"
+fi
+unset _major
 if [ "$PG_PASSWORD" = "devpass" ]; then
   if podman volume exists devbox_pgdata >/dev/null 2>&1; then
     warn "using legacy devpass with existing pgdata; rotate it manually when convenient"
@@ -138,7 +160,7 @@ if [ "$PG_PASSWORD" = "devpass" ]; then
   fi
 fi
 
-export PG_USER PG_PASSWORD PG_DB REGISTRY_PORT REGISTRY_IMAGE PG_IMAGE
+export PG_USER PG_PASSWORD PG_DB REGISTRY_PORT REGISTRY_IMAGE PG_IMAGE PG_VOLUME_TARGET
 export PROJECTS_DIR REPO_DIR XDG_RUNTIME_DIR DEVBOX_UID DEVBOX_GID
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 export MOONSHOT_API_KEY="${MOONSHOT_API_KEY:-}"
@@ -204,7 +226,12 @@ run podman "${BUILD_FLAGS[@]}" "${BUILD_ARGS[@]}" \
 
 log "recreating devbox containers"
 run podman rm -f devbox-agent devbox-registry app-postgres >/dev/null 2>&1 || true
-run compose -f "$SCRIPT_DIR/devbox/compose.yaml" up -d
+_sl_compose_args=(-f "$SCRIPT_DIR/devbox/compose.yaml")
+if [ "${LABPC_CONTAINER_LOG:-journald}" = "json-file" ] && [ -f "$SCRIPT_DIR/devbox/compose.file-logs.yaml" ]; then
+  _sl_compose_args+=(-f "$SCRIPT_DIR/devbox/compose.file-logs.yaml")
+fi
+run compose "${_sl_compose_args[@]}" up -d
+audit compose.up
 
 log "waiting for local registry"
 registry_url="http://127.0.0.1:${REGISTRY_PORT}/v2/"
@@ -215,6 +242,16 @@ done
 curl -fsS --max-time 2 "$registry_url" >/dev/null 2>&1 || {
   podman logs --tail 30 devbox-registry 2>&1 || true
   die "local registry unavailable at $registry_url"
+}
+
+log "waiting for app-postgres"
+for _ in $(seq 1 60); do
+  podman exec app-postgres pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 && break
+  sleep 1
+done
+podman exec app-postgres pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 || {
+  podman logs --tail 40 app-postgres 2>&1 || true
+  die "app-postgres did not become ready; check the logs above"
 }
 
 log "checking agent permissions"
@@ -238,7 +275,8 @@ else
   ln -sfn "$WRAPPER_SRC" "$WRAPPER_DEST"
 fi
 
-mkdir -p "$SCRIPT_DIR/.state"
+install -d -m 700 "$SCRIPT_DIR/.state"
+chmod 700 "$SCRIPT_DIR/.state"
 {
   printf 'DEVBOX_VERSION=%q\n' "$DEVBOX_VERSION"
   printf 'OPENCODE_VERSION=%q\n' "$OPENCODE_VERSION"
@@ -255,6 +293,7 @@ mkdir -p "$SCRIPT_DIR/.state"
 } > "$SCRIPT_DIR/.state/versions.lock"
 chmod 600 "$SCRIPT_DIR/.state/versions.lock"
 
+audit devbox.ready
 ok "devbox up."
 ok "  enter:    podman exec -it devbox-agent bash"
 ok "  project:  cd $PROJECTS_DIR/<project> && opencode"

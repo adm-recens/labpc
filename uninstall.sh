@@ -58,6 +58,9 @@ load() {
 load "$REPO_DIR/devbox/.env"
 load "$REPO_DIR/testbox/.env"
 
+labpc_log_init
+audit uninstall.start "purge=${PURGE}" "close-ports=${CLOSE_PORTS}" "disable-socket=${DISABLE_SOCKET}"
+
 REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 containers=()
 while IFS= read -r c; do
@@ -136,7 +139,15 @@ if [ "$DISABLE_SOCKET" = 1 ]; then
 fi
 
 if [ "$PURGE" = 1 ]; then
+  audit uninstall.complete status=purge
+  _logdir="${LABPC_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/labpc/logs}"
+  case "$_logdir" in
+    ""|"/") warn "refusing to remove unsafe log dir: $_logdir" ;;
+    */labpc/logs|*/labpc) rm -rf "$_logdir" 2>/dev/null || true ;;
+    *) warn "not removing non-standard log dir: $_logdir" ;;
+  esac
   ok "LabPC removed (volumes, images, env purged)."
 else
+  audit uninstall.complete status=kept
   ok "LabPC containers and network removed; data volumes, images, and env kept."
 fi

@@ -12,15 +12,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Install shellcheck and pyyaml
+        run: sudo apt-get update && sudo apt-get install -y shellcheck python3-yaml
       - name: Shell syntax and shellcheck
         run: |
           set -euo pipefail
           mapfile -t files < <(git ls-files '*.sh' ':(exclude)docs/archive/**' ':(exclude)devbox/skills/**')
-          files+=(devbox/bin/app-push)
+          files+=(devbox/bin/app-push .githooks/pre-push)
           for f in "${files[@]}"; do bash -n "$f"; done
           shellcheck -S error "${files[@]}"
+      - name: Self-tests
+        run: bash tools/selftest.sh
+      - name: Validate YAML
+        run: |
+          python3 - <<'PY'
+          import glob, yaml
+          files = glob.glob('devbox/*.yaml') + glob.glob('testbox/*.yaml')
+          for f in files:
+              with open(f, encoding='utf-8') as fh:
+                  yaml.safe_load(fh)
+              print('ok', f)
+          PY
       - name: Validate JSON
         run: python3 -m json.tool devbox/opencode.json >/dev/null
       - name: Check whitespace

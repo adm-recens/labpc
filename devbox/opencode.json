@@ -1,11 +1,17 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "openrouter/deepseek/deepseek-v4-pro",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
   "plugins": [
     "/opt/opencode/plugins/caveman.js",
     "/opt/opencode/plugins/graphify.js",
     "/opt/opencode/node_modules/superpowers"
   ],
+  "permission": {
+    "bash": {
+      "*": "allow",
+      "*git push*": "deny"
+    }
+  },
   "skills": [
     "/opt/opencode/skills/engineering",
     "/opt/opencode/skills/ponytail",

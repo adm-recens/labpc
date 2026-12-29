@@ -73,6 +73,33 @@ podman exec app-postgres psql -U sampleapp_test -d sampleapp_test -c 'select 1'
 
 Check `testbox/.env` credentials and that `app-postgres` is healthy.
 
+## Postgres 18+ mount error
+
+The Postgres 18+ Docker image changed its data-directory layout. If you see
+`Error: in 18+, these Docker images are configured to store database data`
+and `there appears to be PostgreSQL data in: /var/lib/postgresql/data`:
+
+LabPC now detects the layout and adapts the mount accordingly. This should
+not appear on a fresh install. If it does:
+
+```bash
+podman rm -f app-postgres
+podman volume prune -f
+./install.sh
+```
+
+## Collecting logs for support
+
+```bash
+LABPC_LOG_LEVEL=debug ./install.sh > install.out 2>&1
+cp -a ~/.local/state/labpc/logs support-bundle/
+podman logs devbox-agent    > support-bundle/agent.log
+podman logs app-postgres    > support-bundle/pg.log
+podman logs devbox-registry > support-bundle/registry.log
+podman ps > support-bundle/ps.out
+podman images > support-bundle/images.out
+```
+
 ## Available updates or versions
 
 ```bash

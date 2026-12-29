@@ -13,6 +13,7 @@ devbox/skills/** text eol=lf
 .env.example   text eol=lf
 *.example      text eol=lf
 .gitignore     text eol=lf
+.githooks/**    text eol=lf
 
 # Release archives exclude historical and development-only material.
 /docs/archive/** export-ignore

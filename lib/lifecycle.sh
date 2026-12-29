@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shared lifecycle helpers: terminal UI, prompts, env writes, dry-run.
+# Shared lifecycle helpers: terminal UI, prompts, env writes, dry-run,
+# logging and audit trail.
 # Sourced by install.sh, uninstall.sh, setup-laptop.sh, setup-testbox.sh.
 
 if [ -t 1 ]; then
@@ -9,10 +10,179 @@ else
   C_RESET=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
 fi
 
-log()  { printf '%s[%s]%s %s\n' "$C_CYAN" "$(date +%H:%M:%S)" "$C_RESET" "$*"; }
-ok()   { printf '%s[OK]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
-warn() { printf '%s[WARN]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
-die()  { printf '%s[ERR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
+# ---- log config defaults (environment overrides) ----
+: "${LABPC_LOG_LEVEL:=info}"
+: "${LABPC_LOG_DEST:=file}"
+: "${LABPC_LOG_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/labpc/logs}"
+: "${LABPC_LOG_MAX_SIZE:=1M}"
+: "${LABPC_LOG_MAX_FILES:=3}"
+: "${LABPC_AUDIT:=1}"
+_LABPC_LOG_FD=9
+_LABPC_LOGGING_ACTIVE=0
+_LABPC_TMPFILES=()
+
+# ---- internal helpers ----
+
+_labpc_sed_escape() {
+  printf '%s' "$1" | sed 's/[][\\^$.*+?(){}|&/]/\\&/g'
+}
+
+_labpc_scrub() {
+  local s esc sed_script=""
+  for s in "${_LABPC_SCRUB_LIST[@]:-}"; do
+    [ -n "$s" ] && [ "${#s}" -ge 8 ] || continue
+    esc="$(_labpc_sed_escape "$s")"
+    sed_script="${sed_script}s|${esc}|***|g;"
+  done
+  if [ -n "$sed_script" ]; then
+    sed "$sed_script"
+  else
+    cat
+  fi
+}
+
+_labpc_parse_size() {
+  numfmt --from=iec "${1:-1M}" 2>/dev/null || echo 1048576
+}
+
+_labpc_rotate() { # $1=file $2=max_bytes $3=keep
+  local f="$1" max="$2" k="$3" i sz
+  [ -f "$f" ] || return 0
+  sz=$(wc -c <"$f" 2>/dev/null || echo 0)
+  [ "$sz" -ge "$max" ] || return 0
+  i="$k"
+  while [ "$i" -gt 1 ]; do
+    mv -f "$f.$((i-1))" "$f.$i" 2>/dev/null || true
+    i=$((i-1))
+  done
+  cp -f "$f" "$f.1" 2>/dev/null || true
+  : > "$f"
+}
+
+_labpc_log_write() { # $1=level(0 always,1 info,2 debug) $2=fd $3=color $4=prefix $5..=msg
+  local lvl="$1" fd="$2" clr="$3" pfx="$4" ts
+  shift 4
+  case "$LABPC_LOG_LEVEL" in
+    quiet) [ "$lvl" -le 0 ] || return 0 ;;
+    debug) ;;
+    *) [ "$lvl" -le 1 ] || return 0 ;;
+  esac
+  ts="$(date '+%Y-%m-%d %H:%M:%S')"
+
+  # terminal
+  if [ -t "$fd" ]; then
+    printf '%s%s %s%s %s\n' "$clr" "$pfx" "$ts" "$C_RESET" "$*" | _labpc_scrub >&"$fd"
+  else
+    printf '%s %s %s\n' "$pfx" "$ts" "$*" | _labpc_scrub >&"$fd"
+  fi
+
+  # file / journald
+  if [ "${_LABPC_LOGGING_ACTIVE:-0}" = 1 ]; then
+    case "$LABPC_LOG_DEST" in
+      file|both)
+        printf '%s [%s] %s\n' "$ts" "$pfx" "$*" | _labpc_scrub >&"${_LABPC_LOG_FD}" 2>/dev/null || true
+        ;;
+    esac
+    case "$LABPC_LOG_DEST" in
+      journald|both)
+        printf '[%s] %s' "$pfx" "$*" | _labpc_scrub \
+          | systemd-cat -t labpc 2>/dev/null \
+          || logger -t labpc 2>/dev/null \
+          || true
+        ;;
+    esac
+  fi
+}
+
+# ---- public logging ----
+
+log()   { _labpc_log_write 1 1 "$C_CYAN"  "[   ]" "$@"; }
+ok()    { _labpc_log_write 1 1 "$C_GREEN" "[ OK ]" "$@"; }
+warn()  { _labpc_log_write 0 2 "$C_YELLOW" "[WARN]" "$@"; }
+die()   { _labpc_log_write 0 2 "$C_RED"   "[ ERR]" "$@"; exit 1; }
+debug() { _labpc_log_write 2 2 "" "[DBG]" "$@"; }
+
+audit() { # $1=event [key=val ...]
+  [ "${LABPC_AUDIT:-0}" = 1 ] || return 0
+  [ "${_LABPC_LOGGING_ACTIVE:-0}" = 1 ] || return 0
+  local ts esc details kv item event
+  event="$1"; shift
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+  details=""
+  for item in "$@"; do
+    details="${details}, $(esc "$item")"
+  done
+  printf '{"ts":"%s","user":"%s","uid":%s,"host":"%s","event":"%s"%s}\n' \
+    "$ts" "$(id -un 2>/dev/null || echo unknown)" \
+    "$(id -u 2>/dev/null || echo 0)" \
+    "$(hostname 2>/dev/null || echo unknown)" \
+    "$(esc "$event")" "$details" >> "$LABPC_LOG_DIR/audit.log" 2>/dev/null || true
+}
+
+labpc_log_init() {
+  local is_child="${_LABPC_LOGGING_ACTIVE:-0}"
+  [ "${DRY_RUN:-0}" = 1 ] && return 0
+
+  : "${LABPC_LOG_LEVEL:=info}"
+  : "${LABPC_LOG_DEST:=file}"
+  : "${LABPC_LOG_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/labpc/logs}"
+  : "${LABPC_LOG_MAX_SIZE:=1M}"
+  : "${LABPC_LOG_MAX_FILES:=3}"
+  : "${LABPC_AUDIT:=1}"
+
+  _LABPC_SCRUB_LIST=()
+  for _v in PG_PASSWORD SAMPLEAPP_DB_PASSWORD OPENROUTER_API_KEY MOONSHOT_API_KEY GEMINI_API_KEY; do
+    [ -n "${!_v:-}" ] && _LABPC_SCRUB_LIST+=("${!_v}")
+  done
+
+  if [ "$is_child" = 0 ]; then
+    local lgdir maxbytes
+    lgdir="$LABPC_LOG_DIR"
+    if ! mkdir -p "$lgdir" 2>/dev/null; then
+      warn "cannot create log dir $lgdir; logging to terminal only"
+      LABPC_LOG_DEST=off
+      return 0
+    fi
+    if [ -L "$lgdir/labpc.log" ] || [ -L "$lgdir/audit.log" ]; then
+      warn "log file is a symlink; refusing file logging"
+      LABPC_LOG_DEST=off
+      LABPC_AUDIT=0
+      return 0
+    fi
+
+    maxbytes=$(_labpc_parse_size "$LABPC_LOG_MAX_SIZE" 2>/dev/null || echo 1048576)
+    [ "${maxbytes:-0}" -ge 1 ] || maxbytes=1048576
+    _labpc_rotate "$lgdir/labpc.log" "$maxbytes" "$LABPC_LOG_MAX_FILES"
+    _labpc_rotate "$lgdir/audit.log" "$maxbytes" "$LABPC_LOG_MAX_FILES"
+
+    : >> "$lgdir/labpc.log"
+    : >> "$lgdir/audit.log"
+    chmod 600 "$lgdir/labpc.log" "$lgdir/audit.log" 2>/dev/null || true
+    chmod 700 "$lgdir" 2>/dev/null || true
+  fi
+
+  case "$LABPC_LOG_DEST" in file|both)
+    exec 9>>"$LABPC_LOG_DIR/labpc.log" 2>/dev/null || {
+      warn "cannot open $LABPC_LOG_DIR/labpc.log; logging to terminal only"
+      LABPC_LOG_DEST=off
+      return 0
+    }
+    ;;
+  esac
+
+  _LABPC_LOGGING_ACTIVE=1
+  export _LABPC_LOGGING_ACTIVE LABPC_LOG_LEVEL LABPC_LOG_DEST LABPC_LOG_DIR
+}
+
+_labpc_tmpfile_cleanup() {
+  local f
+  for f in "${_LABPC_TMPFILES[@]:-}"; do
+    [ -n "$f" ] && rm -f "$f" 2>/dev/null || true
+  done
+}
+
+# ---- original lifecycle helpers ----
 
 DRY_RUN="${DRY_RUN:-0}"
 
@@ -21,6 +191,7 @@ run() {
     printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
     return 0
   fi
+  debug "command:" "$@"
   "$@"
 }
 

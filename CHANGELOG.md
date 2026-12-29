@@ -5,6 +5,44 @@ Keep a Changelog; versions use semantic versioning.
 
 ## [Unreleased]
 
+### Added
+- File + journald installer logging with configurable level, destination,
+  rotation, and secret scrubbing (`lib/lifecycle.sh`).
+- JSONL audit trail (mutations, no secret values) at `~/.local/state/labpc/logs/`.
+- Optional per-container capped file logging (`json-file`) via compose
+  override files (`devbox/compose.file-logs.yaml`, `testbox/…`).
+- Git authority helper (`tools/git-setup.sh`) with SSH + GPG guided setup,
+  verification, and an explicit-confirmation push wrapper.
+- `.githooks/pre-push` guard blocking raw `git push` without user token.
+- OpenCode permission deny `*git push*` in `devbox/opencode.json`.
+- `AGENTS.md` rule: user is the sole authority for remote Git operations.
+- `tools/selftest.sh` for logging and push-guard self-tests.
+
+### Changed
+- Postgres volume mount keyed by layout: fresh/18+ uses
+  `/var/lib/postgresql`; legacy volumes (<18) stay on `/var/lib/postgresql/data`
+  with major pinning.
+- `setup-laptop.sh` waits for Postgres readiness after compose up.
+- `setup-testbox.sh` waits for Postgres before creating databases, shows logs
+  on failure.
+- `install.sh` promotes logging config and Git setup near the end of the
+  wizard.
+- `.env.example` documents all new logging and container-log keys.
+- `.state/` and generated config tightened to `0700`/`0600`.
+- Temp provider-key file is now trap-cleaned on any exit.
+- Docs refreshed: runbook logs, troubleshooting 18+ error and log bundle,
+  security accepted risks, git-push-setup helper + GPG.
+- Default devbox model is `openrouter/deepseek/deepseek-v4.1-flash-1017`.
+
+### Fixed
+- Fresh installs no longer fail when `postgres:latest` resolves to 18+ (the
+  image rejected the legacy `/var/lib/postgresql/data` mount). The layout is
+  now detected and the mount/pinned major adapt automatically.
+- The sampleapp step no longer aborts with a misleading "run ./install.sh"
+  when Postgres is down; it waits for readiness and prints the DB logs.
+- Log level filtering and `--log-*` flag precedence over `.env`.
+- `uninstall.sh --purge` only removes a LabPC-shaped log directory.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

@@ -25,6 +25,12 @@ Do not run untrusted plugins, skills, or project code in this agent.
 - The installer can generate random database passwords.
 - Never commit `.env` files, keys, or tokens. Only `CHANGE_ME_*` placeholders
   belong in templates.
+- Installer & audit logs are stored at `~/.local/state/labpc/logs/` (0700 dir,
+  0600 files). Secret values are scrubbed from all log and audit output; audit
+  records only event names, never secret material.
+- `.state/` and generated config are 0700 / 0600.
+- Audit logs are same-user `0600` — tamper-evident by convention, not
+  cryptographically signed.
 
 ## Network exposure
 
@@ -49,3 +55,22 @@ Do not run untrusted plugins, skills, or project code in this agent.
 LabPC installs missing dependencies only. It does not upgrade the host OS.
 `./install.sh --update` updates the container stack and vendored skills, not
 Fedora/Debian/Ubuntu/Arch system packages.
+
+## Accepted risks
+
+These are documented for transparency; they are acceptable on the single-user
+LabPC host:
+
+- The agent has the host user's rootless-Podman authority via the socket mount
+  and `label=disable`. Compromise of the agent equals compromise of the user's
+  container storage.
+- The DB password appears briefly in `ps` during `podman exec … -v tpass=…`
+  while databases are created (`ensure_db` in `setup-testbox.sh`). This is a
+  single-user host and the exposure is momentary.
+- The devbox Containerfile uses `curl … | bash` for NodeSource and fetches
+  `opencode-ai@latest` / `superpowers@…#main`. Use `--locked` for reproducibility.
+- The loopback registry (HTTP) has no authentication for its management API;
+  any local process can delete images. On a single-user host this is the
+  intended convenience.
+- `.env` files are sourced as shell; they are 0600 and owned by the same
+  user. Do not grant write to other users.

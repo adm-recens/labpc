@@ -55,7 +55,7 @@ services:
     networks:
       - labpc-net
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:${PG_VOLUME_TARGET:-/var/lib/postgresql}
     environment:
       - POSTGRES_USER=${PG_USER}
       - POSTGRES_PASSWORD=${PG_PASSWORD}

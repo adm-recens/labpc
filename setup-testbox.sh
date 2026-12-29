@@ -63,6 +63,8 @@ if [ -n "$VERSION_FILE" ]; then
   set +a
 fi
 
+labpc_log_init
+
 platform_detect
 platform_ensure_compose
 platform_check_podman
@@ -75,8 +77,10 @@ PG_DB="${PG_DB:-app_dev}"
 NODE_IMAGE="${NODE_IMAGE:-node:lts-alpine}"
 [ -n "$PG_PASSWORD" ] || die "PG_PASSWORD empty in devbox/.env"
 
-grep -qx app-postgres < <(podman ps --format '{{.Names}}') || \
-  die "app-postgres is not running; run ./install.sh first"
+grep -qx app-postgres < <(podman ps --format '{{.Names}}') || {
+  podman logs --tail 40 app-postgres 2>&1 || true
+  die "app-postgres is not running; check the logs above and run ./install.sh"
+}
 podman network exists labpc-net >/dev/null 2>&1 || \
   die "labpc-net missing; run ./install.sh first"
 curl -fsS --max-time 3 "http://127.0.0.1:${REGISTRY_PORT}/v2/" >/dev/null 2>&1 || \
@@ -113,6 +117,14 @@ app_env_file() {
 }
 
 ensure_db() { # $1=db $2=user $3=pass
+  for _ in $(seq 1 30); do
+    podman exec app-postgres pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  podman exec app-postgres pg_isready -U "$PG_USER" -d "$PG_DB" >/dev/null 2>&1 || {
+    podman logs --tail 40 app-postgres 2>&1 || true
+    die "app-postgres is not ready; check the logs above"
+  }
   podman exec -i app-postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 \
     -v tuser="$2" -v tpass="$3" -v tdb="$1" <<'SQL'
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'tuser', :'tpass')
@@ -207,10 +219,16 @@ deploy_project() { # $1=project
   log "project $p (testbox-$p, LAN :$hp)"
   app_env_file "$p"
   ensure_db "$dbn" "$dbu" "$dbp"
+  audit testbox.db.create "db=${dbn}" "user=${dbu}"
   ensure_volume "$vol" "$uid" "$gid"
   resolve_image "$pre" "$img"
   podman rm -f "testbox-$p" >/dev/null 2>&1 || true
-  compose -f "$COMPOSE_FILE" up -d "testbox-$p"
+  _tb_compose_args=(-f "$COMPOSE_FILE")
+  if [ "${LABPC_CONTAINER_LOG:-journald}" = "json-file" ] && [ -f "$TESTBOX_DIR/compose.file-logs.yaml" ]; then
+    _tb_compose_args+=(-f "$TESTBOX_DIR/compose.file-logs.yaml")
+  fi
+  compose "${_tb_compose_args[@]}" up -d "testbox-$p"
+  audit testbox.deploy "project=${p}" "port=${hp}"
   platform_open_port "$hp"
   wait_health "$hp" "$health" "testbox-$p"
 }

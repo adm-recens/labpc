@@ -66,7 +66,10 @@ and polls the health path.
   inputs and image metadata.
 - `--locked` builds from the lock; `--update` resolves and rebuilds.
 - Postgres major is pinned to existing `pgdata`; fresh installs use latest
-  stable. Major upgrades require an explicit backup and dump/restore.
+  stable (19+). The 18+ image uses a versioned `/<major>/docker` subdirectory
+  within the volume; legacy volumes (17 and earlier, data at the root) are
+  detected and kept on their pinned major with the `/var/lib/postgresql/data`
+  mount target. Major upgrades require an explicit backup and dump/restore.
 
 ## Skills, plugins, extras
 

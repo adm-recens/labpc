@@ -71,6 +71,28 @@ stale or owned by another UID/GID:
 ./install.sh --fresh
 ```
 
+## Git and push
+
+Remote operations are user-only. The agent has no SSH/GPG keys and `git push`
+is denied; push from the host.
+
+```bash
+./tools/git-setup.sh check     # readiness report
+./tools/git-setup.sh init      # guided SSH + GPG + push guard
+./tools/git-setup.sh verify    # sign test + ssh auth
+./tools/git-setup.sh push      # review, confirm, push
+```
+
+Once `core.hooksPath` is enabled by `init`, the `.githooks/pre-push` guard
+blocks raw `git push`; the wrapper asks for explicit confirmation. See
+[operations/git-push-setup.md](operations/git-push-setup.md).
+
+## Self-test
+
+```bash
+bash tools/selftest.sh
+```
+
 ## Uninstall
 
 ```bash
@@ -100,3 +122,32 @@ Add a real project by adding a compose service and `<NAME>_*` variables. See
   the agent has `label=disable` and the socket mount has no `:Z`.
 - Stale image after update: `./install.sh --update`.
 - More: [troubleshooting.md](troubleshooting.md).
+
+## Logs
+
+Installer & audit logs go to `~/.local/state/labpc/logs/` (`0700` dir, `0600`
+files) by default. Customise with `LABPC_LOG_LEVEL`, `LABPC_LOG_DEST`,
+`LABPC_LOG_DIR`, `LABPC_AUDIT`, and rotation limits in `devbox/.env`.
+
+| File | Contents |
+|---|---|
+| `labpc.log` | Human-readable lifecycle steps |
+| `audit.log` | JSONL machine record of mutations, no secret values |
+
+Levels: `quiet` (warnings+errors), `info` (steps), `debug` (commands).
+Destinations: `file`, `journald`, `both`, `off`.
+
+```bash
+LABPC_LOG_LEVEL=debug LABPC_LOG_DEST=both ./install.sh
+grep '"event":"pg.pin"' ~/.local/state/labpc/logs/audit.log
+```
+
+Container logs use the host's `journald` driver by default (`podman logs`).
+Opt-in to per-container capped files via `LABPC_CONTAINER_LOG=json-file` in
+`devbox/.env`. Collect a support bundle:
+
+```bash
+LABPC_LOG_LEVEL=debug ./install.sh > install.out 2>&1
+cp -a ~/.local/state/labpc/logs support-bundle/
+podman logs devbox-agent > support-bundle/agent.log
+```

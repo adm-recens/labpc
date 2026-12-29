@@ -50,7 +50,8 @@ The wizard configures:
 3. `PROJECTS_DIR` (default `~/Projects`).
 4. Devbox UID/GID (detected automatically).
 5. Optional `sampleapp` testbox.
-6. Optional extra skills/plugins.
+6. Logging profile (level, destination, audit trail).
+7. Optional GitHub SSH + GPG signing (push guard).
 
 Non-interactive:
 
@@ -82,8 +83,9 @@ cd ~/Projects && mkdir -p demo && cd demo && opencode --version
 curl -fsS http://127.0.0.1:8081/health
 ```
 
-Full checks: [docs/runbook.md](docs/runbook.md). Architecture:
-[docs/architecture.md](docs/architecture.md).
+Full checks, logs, and audit: [docs/runbook.md](docs/runbook.md). Architecture:
+[docs/architecture.md](docs/architecture.md). Git push setup:
+[docs/operations/git-push-setup.md](docs/operations/git-push-setup.md).
 
 ## Versions and updates
 
