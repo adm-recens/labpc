@@ -9,43 +9,36 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/platform.sh
 . "$SCRIPT_DIR/lib/platform.sh"
 
-require_host
-
-GIT_EMAIL="$(git config --global user.email 2>/dev/null || true)"
-GIT_NAME="$(git config --global user.name 2>/dev/null || true)"
-CMD="${1:-check}"
-
 require_cmds() {
   for c in git ssh-keygen ssh gpg; do
     command -v "$c" >/dev/null 2>&1 || die "missing $c; install openssh-clients gnupg2 git"
   done
 }
-require_cmds
 
 _check_identity() {
-  local rc=1
+  local rc=0
   if [ -z "$GIT_NAME" ]; then
     warn "git config user.name is empty"
-    rc=0
+    rc=1
   fi
   if [ -z "$GIT_EMAIL" ]; then
     warn "git config user.email is empty"
-    rc=0
+    rc=1
   fi
-  if [ "$rc" = 1 ]; then
+  if [ "$rc" = 0 ]; then
     ok "identity: $GIT_NAME <$GIT_EMAIL>"
   fi
   return "$rc"
 }
 
 _check_ssh() {
-  local rc=1 key=""
+  local rc=0 key=""
   for f in ~/.ssh/id_ed25519 ~/.ssh/id_rsa; do
     [ -f "$f" ] && key="$f" && break
   done
   if [ -z "$key" ]; then
     warn "SSH private key not found (~/.ssh/id_ed25519 or id_rsa)"
-    rc=0
+    rc=1
   else
     ok "SSH key: $key"
   fi
@@ -71,10 +64,10 @@ _have_gpg_key() {
 }
 
 _check_gpg() {
-  local rc=1 keyid
+  local rc=0 keyid
   if ! _have_gpg_key; then
     warn "GPG secret key not found (run gpg --full-generate-key)"
-    rc=0
+    rc=1
   else
     keyid="$(gpg --list-secret-keys --keyid-format=long --with-colons 2>/dev/null | grep -m1 '^sec:' | cut -d: -f5 || true)"
     ok "GPG key: $keyid"
@@ -82,11 +75,11 @@ _check_gpg() {
   keyid="$(git config --global user.signingkey 2>/dev/null || true)"
   if [ -z "$keyid" ]; then
     warn "git config user.signingkey is empty"
-    rc=0
+    rc=1
   fi
   if [ "$(git config --global commit.gpgsign 2>/dev/null || echo false)" != "true" ]; then
     warn "git config commit.gpgsign is not true"
-    rc=0
+    rc=1
   fi
   return "$rc"
 }
@@ -278,10 +271,22 @@ push() {
   LABPC_PUSH_CONFIRM=1 git -C "$SCRIPT_DIR" push "$@"
 }
 
-case "$CMD" in
-  check) shift; check "${@}" ;;
-  init) shift; init "${@}" ;;
-  verify) shift; verify "${@}" ;;
-  push) shift; push "${@}" ;;
-  *) die "usage: tools/git-setup.sh {check|init|verify|push} [args]" ;;
-esac
+main() {
+  require_host
+  require_cmds
+  GIT_EMAIL="$(git config --global user.email 2>/dev/null || true)"
+  GIT_NAME="$(git config --global user.name 2>/dev/null || true)"
+  local cmd="${1:-check}"
+  shift || true
+  case "$cmd" in
+    check) check "$@" ;;
+    init) init "$@" ;;
+    verify) verify "$@" ;;
+    push) push "$@" ;;
+    *) die "usage: tools/git-setup.sh {check|init|verify|push} [args]" ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

@@ -42,6 +42,9 @@ Keep a Changelog; versions use semantic versioning.
   when Postgres is down; it waits for readiness and prints the DB logs.
 - Log level filtering and `--log-*` flag precedence over `.env`.
 - `uninstall.sh --purge` only removes a LabPC-shaped log directory.
+- `tools/git-setup.sh` readiness checks no longer invert success and failure
+  (the push wrapper and pre-push hook now allow valid pushes and block
+  incomplete signing config).
 
 ## [0.1.0] - 2026-12-28
 

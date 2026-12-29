@@ -73,6 +73,45 @@ perms=$(stat -c %a "$LABPC_LOG_DIR/audit.log" 2>/dev/null || echo "???")
 [ "$perms" = "600" ] || fail "audit.log perms $perms != 600"
 ok "audit perms $perms OK"
 
+# ---- git-setup check semantics ----
+echo "=== git-setup checks ==="
+(
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/tools/git-setup.sh"
+  GIT_NAME="Test"; GIT_EMAIL="test@example.com"
+  mkdir -p "$HOME/.ssh"; : > "$HOME/.ssh/id_ed25519"
+
+  gpg() {
+    case "$*" in
+      *--with-colons*) printf 'sec:u:1:1:ABCDEF0123456789:1:::scESC::::::23::0:\n' ;;
+      *) return 0 ;;
+    esac
+  }
+  git() {
+    case "$*" in
+      *"user.signingkey"*) printf 'ABCDEF0123456789\n' ;;
+      *"commit.gpgsign"*) printf 'true\n' ;;
+      *) return 0 ;;
+    esac
+  }
+  _check_identity >/dev/null 2>&1 || fail "identity check false negative"
+  _check_ssh >/dev/null 2>&1 || fail "ssh check false negative"
+  _check_gpg >/dev/null 2>&1 || fail "gpg check false negative"
+  check --quiet >/dev/null 2>&1 || fail "check false negative when configured"
+
+  git() {
+    case "$*" in
+      *"user.signingkey"*) return 0 ;;
+      *"commit.gpgsign"*) printf 'true\n' ;;
+      *) return 0 ;;
+    esac
+  }
+  if check --quiet >/dev/null 2>&1; then
+    fail "check false positive without user.signingkey"
+  fi
+  ok "git-setup return semantics OK"
+)
+
 # ---- push guard ----
 echo "=== push guard ==="
 if [ -x "$SCRIPT_DIR/.githooks/pre-push" ]; then
